@@ -3,6 +3,7 @@
 
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, token, Address, Env, Symbol,
+    Vec,
 };
 
 mod arithmetic;
@@ -39,6 +40,8 @@ pub enum DataKey {
     /// Reentrancy guard flag (`bool`), held in temporary storage while a
     /// settlement function runs (issue #507).
     Reentrancy,
+    /// Payment tokens approved by the marketplace administrator.
+    AllowedTokens,
 }
 
 pub const EMERGENCY_TIMELOCK_SECS: u64 = 72 * 60 * 60; // 72 hours = 259,200 seconds
@@ -237,6 +240,13 @@ fn get_admin(env: &Env) -> Result<Address, ContractError> {
         .ok_or(ContractError::Unauthorized)
 }
 
+fn allowed_tokens(env: &Env) -> Vec<Address> {
+    env.storage()
+        .instance()
+        .get(&DataKey::AllowedTokens)
+        .unwrap_or_else(|| Vec::new(env))
+}
+
 fn update_reputation(env: &Env, seller: &Address, volume: i128, disputed: bool) {
     let mut rep: Reputation = env
         .storage()
@@ -325,6 +335,9 @@ fn create_inner(
     quantity: i128,
     expires_at: u64,
 ) -> Result<u64, ContractError> {
+    if !allowed_tokens(env).iter().any(|allowed| allowed == token) {
+        return Err(ContractError::UnsupportedToken);
+    }
     if !arithmetic::is_positive_amount(price) || !arithmetic::is_positive_amount(quantity) {
         return Err(ContractError::InvalidAmount);
     }
@@ -366,18 +379,22 @@ fn create_inner(
     env.storage()
         .persistent()
         .set(&DataKey::Listing(id), &listing);
-    env.storage()
-        .persistent()
-        .extend_ttl(&DataKey::Listing(id), LEDGERS_PER_DAY, OFFER_TTL_LEDGERS);
+    env.storage().persistent().extend_ttl(
+        &DataKey::Listing(id),
+        LEDGERS_PER_DAY,
+        OFFER_TTL_LEDGERS,
+    );
 
     // Cold storage (issue #641): asset category/type + creation timestamp,
     // read only via get_listing_details and update_listing.
     env.storage()
         .persistent()
         .set(&DataKey::ListingMeta(id), &metadata);
-    env.storage()
-        .persistent()
-        .extend_ttl(&DataKey::ListingMeta(id), LEDGERS_PER_DAY, OFFER_TTL_LEDGERS);
+    env.storage().persistent().extend_ttl(
+        &DataKey::ListingMeta(id),
+        LEDGERS_PER_DAY,
+        OFFER_TTL_LEDGERS,
+    );
 
     increment_active_listing_count(env, &seller);
 
@@ -494,9 +511,48 @@ impl MarketplaceContract {
         env.storage()
             .instance()
             .set(&DataKey::ListingCounter, &0u64);
+        env.storage()
+            .instance()
+            .set(&DataKey::AllowedTokens, &Vec::<Address>::new(&env));
         env.storage().instance().set(&DataKey::Paused, &false);
         env.storage().instance().extend_ttl(17_280, 17_280 * 30);
         Ok(())
+    }
+
+    /// Adds a payment token to the marketplace allowlist. Admin only.
+    pub fn add_allowed_token(env: Env, token: Address) -> Result<(), ContractError> {
+        let admin = get_admin(&env)?;
+        admin.require_auth();
+        let mut tokens = allowed_tokens(&env);
+        if !tokens.iter().any(|allowed| allowed == token) {
+            tokens.push_back(token);
+            env.storage()
+                .instance()
+                .set(&DataKey::AllowedTokens, &tokens);
+        }
+        Ok(())
+    }
+
+    /// Removes a payment token from the marketplace allowlist. Admin only.
+    pub fn remove_allowed_token(env: Env, token: Address) -> Result<(), ContractError> {
+        let admin = get_admin(&env)?;
+        admin.require_auth();
+        let current = allowed_tokens(&env);
+        let mut remaining = Vec::new(&env);
+        for allowed in current.iter() {
+            if allowed != token {
+                remaining.push_back(allowed);
+            }
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::AllowedTokens, &remaining);
+        Ok(())
+    }
+
+    /// Returns the currently approved payment tokens.
+    pub fn get_allowed_tokens(env: Env) -> Vec<Address> {
+        allowed_tokens(&env)
     }
 
     // -----------------------------------------------------------------------
@@ -1044,10 +1100,7 @@ impl MarketplaceContract {
     /// Returns both the hot and cold listing records (issue #641): the same
     /// data `get_listing` returns, plus asset category/type metadata and the
     /// creation timestamp from the secondary `ListingMeta` key.
-    pub fn get_listing_details(
-        env: Env,
-        listing_id: u64,
-    ) -> Result<ListingDetails, ContractError> {
+    pub fn get_listing_details(env: Env, listing_id: u64) -> Result<ListingDetails, ContractError> {
         let listing: Listing = env
             .storage()
             .persistent()
@@ -1221,6 +1274,7 @@ mod test {
         sac.mint(&buyer, &100_000_000_000i128);
 
         client.initialize(&admin);
+        client.add_allowed_token(&token_address);
 
         (env, client, admin, seller, buyer, token_address)
     }
@@ -1248,6 +1302,48 @@ mod test {
         let listing = client.get_listing(&listing_id);
         assert_eq!(listing.status, ListingStatus::Active);
         assert_eq!(listing.seller, seller);
+    }
+
+    #[test]
+    fn test_create_listing_rejects_disallowed_token() {
+        let (env, client, _admin, seller, _buyer, _token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        let token_admin = Address::generate(&env);
+        let disallowed = env
+            .register_stellar_asset_contract_v2(token_admin)
+            .address();
+
+        let result = client.try_create_listing(
+            &seller,
+            &disallowed,
+            &500_0000000i128,
+            &AssetCategory::Airtime,
+            &symbol_short!("MTN"),
+            &1000i128,
+            &(1_000_000 + 86_400),
+        );
+        assert_eq!(result, Err(Ok(ContractError::UnsupportedToken)));
+    }
+
+    #[test]
+    fn test_admin_can_remove_and_readd_allowed_token() {
+        let (env, client, _admin, seller, _buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        client.remove_allowed_token(&token);
+        assert!(client.get_allowed_tokens().is_empty());
+        assert!(client
+            .try_create_listing(
+                &seller,
+                &token,
+                &1_000,
+                &AssetCategory::Data,
+                &symbol_short!("MTN"),
+                &1,
+                &(1_000_000 + 86_400),
+            )
+            .is_err());
+        client.add_allowed_token(&token);
+        assert_eq!(client.get_allowed_tokens().len(), 1);
     }
 
     #[test]
@@ -2149,7 +2245,10 @@ mod test {
         assert_eq!(result, Err(Ok(ContractError::InvalidNonce)));
 
         // The replay moved no funds and left listing #2 still Active.
-        assert_eq!(client.get_listing(&listing_id2).status, ListingStatus::Active);
+        assert_eq!(
+            client.get_listing(&listing_id2).status,
+            ListingStatus::Active
+        );
         assert_eq!(
             token_client.balance(&buyer),
             100_000_000_000i128 - 500_0000000i128
