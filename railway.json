@@ -5,6 +5,7 @@
     "watchPatterns": ["server/src/**"]
   },
   "deploy": {
+    "preDeployCommand": ["pnpm --filter airflex-server db:migrate"],
     "startCommand": "pnpm start",
     "healthcheckPath": "/health",
     "healthcheckTimeout": 300,
@@ -14,6 +15,7 @@
   "environments": {
     "blue": {
       "deploy": {
+        "preDeployCommand": ["pnpm --filter airflex-server db:migrate"],
         "startCommand": "pnpm start",
         "healthcheckPath": "/health",
         "healthcheckTimeout": 300,
@@ -23,6 +25,7 @@
     },
     "green": {
       "deploy": {
+        "preDeployCommand": ["pnpm --filter airflex-server db:migrate"],
         "startCommand": "pnpm start",
         "healthcheckPath": "/health",
         "healthcheckTimeout": 300,

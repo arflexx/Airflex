@@ -126,6 +126,11 @@ airflex/
 
 Full deployment guide → [docs/deployment.md](./docs/deployment.md)
 
+Database migrations run automatically on Railway: `railway.json` sets
+`deploy.preDeployCommand` to `pnpm --filter airflex-server db:migrate`, which
+runs before each new deployment starts. If a migration fails (non-zero exit),
+Railway aborts the deploy and the previous version keeps serving traffic.
+
 ---
 
 ## Quick Start

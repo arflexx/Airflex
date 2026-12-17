@@ -4,6 +4,52 @@
 
 ## System Diagram
 
+```mermaid
+graph TD
+    User["User (Browser)"]
+
+    subgraph Frontend["Frontend"]
+        Next["Next.js App<br/>frontend/app/"]
+    end
+
+    subgraph Backend["Backend"]
+        API["Express API Server<br/>server/src/"]
+        MW["Middleware<br/>helmet · cors · morgan · authenticate · rate limit"]
+        Routes["Routes<br/>/health · /trades · /trades/:id/buy"]
+        Svc["Services<br/>stellar.ts · payments · OTP"]
+    end
+
+    subgraph Data["Data Stores"]
+        PG[("PostgreSQL<br/>users · wallets · trade_offers · transactions")]
+        Redis[("Redis<br/>rate limits · cache")]
+    end
+
+    subgraph Stellar["Stellar Network"]
+        Horizon["Horizon<br/>accounts · tx submission"]
+        Soroban["Soroban RPC<br/>simulation · contract calls"]
+        Escrow["Escrow Contract<br/>create_listing · deposit_to_escrow<br/>release_payment · cancel_and_refund"]
+        Market["Marketplace Contract"]
+    end
+
+    Paystack["Paystack<br/>fiat payments"]
+    Termii["Termii<br/>OTP via SMS"]
+
+    User -->|HTTPS| Next
+    Next -->|REST / JSON| API
+    API --> MW --> Routes --> Svc
+    Svc --> PG
+    MW --> Redis
+    Svc --> Horizon
+    Svc --> Soroban
+    Soroban --> Escrow
+    Soroban --> Market
+    Svc -->|charge / verify| Paystack
+    Paystack -.->|webhooks| API
+    Svc --> Termii
+```
+
+Detailed text view:
+
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │                        User (Browser)                        │
