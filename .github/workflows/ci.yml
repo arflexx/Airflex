@@ -176,6 +176,10 @@ jobs:
       - name: Build WASM
         run: cargo build --release --target wasm32v1-none
 
+      # Soroban rejects contracts over 128 KB; catch accidental bloat here (#879).
+      - name: Check WASM size (128 KB limit)
+        run: make check-size
+
       - name: Upload WASM artefact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

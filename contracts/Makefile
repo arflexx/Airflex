@@ -1,4 +1,4 @@
-.PHONY: build test test-escrow test-marketplace fuzz clean wasm \
+.PHONY: build test test-escrow test-marketplace fuzz clean wasm check-size \
 	sandbox-up sandbox-deploy sandbox-smoke sandbox-down integration-test
 
 # Local Soroban sandbox fixtures (see tests/README.md)
@@ -39,6 +39,29 @@ clean:
 # Release WASM consumed by the sandbox deploy fixture and deploy.sh
 wasm:
 	cargo build --release --target wasm32v1-none
+
+# Assert every release WASM fits Soroban's 128 KB contract size limit (#879).
+# Run after `make wasm`; fails with a clear message naming the oversized file.
+WASM_DIR := target/wasm32v1-none/release
+WASM_MAX_BYTES ?= 131072
+
+check-size:
+	@set -e; \
+	files=$$(ls $(WASM_DIR)/*.wasm 2>/dev/null || true); \
+	if [ -z "$$files" ]; then \
+		echo "ERROR: no WASM found in $(WASM_DIR) - run 'make wasm' first"; exit 1; \
+	fi; \
+	fail=0; \
+	for f in $$files; do \
+		size=$$(wc -c < "$$f" | tr -d ' '); \
+		if [ "$$size" -gt "$(WASM_MAX_BYTES)" ]; then \
+			echo "ERROR: $$f is $$size bytes, exceeding the Soroban limit of $(WASM_MAX_BYTES) bytes (128 KB) by $$((size - $(WASM_MAX_BYTES))) bytes"; \
+			fail=1; \
+		else \
+			echo "OK: $$f is $$size bytes (limit $(WASM_MAX_BYTES))"; \
+		fi; \
+	done; \
+	exit $$fail
 
 # Start the local sandbox and fund a deployer identity (< 60s)
 sandbox-up:

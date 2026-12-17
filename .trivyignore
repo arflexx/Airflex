@@ -1,9 +1,10 @@
 # =============================================================================
 # .trivyignore — reviewed Trivy exceptions
 # =============================================================================
-# Findings listed here are suppressed in BOTH Trivy scans:
+# Findings listed here are suppressed in ALL Trivy scans:
 #   * .github/workflows/server-ci.yml — server/Dockerfile image (blocks merges)
 #   * .github/workflows/trivy.yml     — repository filesystem
+#   * .github/workflows/trivy.yml     — frontend/Dockerfile image (blocks merges)
 #
 # An upgrade is always preferred. Add an entry only for a false positive, or for
 # a vulnerability that is not exploitable in AirFlex and cannot be upgraded yet.
