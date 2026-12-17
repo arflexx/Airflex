@@ -1,9 +1,24 @@
-import React, { Profiler } from "react";
+import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import TransactionHistory, { type WalletTransaction } from "./TransactionHistory";
 import { ModalSkeleton, TransactionHistorySkeleton } from "./WalletSkeletons";
 
 jest.mock("next-intl", () => jest.requireActual("../../i18n/testing").nextIntlMock);
+
+/** Counts renders of TransactionHistory's body via the CardTitle it always renders. */
+const mockCardTitleRender = jest.fn();
+
+jest.mock("../../components/ui/Card", () => {
+  const actual = jest.requireActual("../../components/ui/Card");
+  const { createElement } = jest.requireActual("react");
+  return {
+    ...actual,
+    CardTitle: (props: Record<string, unknown>) => {
+      mockCardTitleRender();
+      return createElement(actual.CardTitle, props);
+    },
+  };
+});
 
 /**
  * TransactionHistory was split out of the wallet page so it can load as its
@@ -93,14 +108,23 @@ describe("TransactionHistory", () => {
 
 /**
  * Issue #683: the wallet page re-renders on every SSE notification (e.g. an
- * optimistic balance update). React's <Profiler> reports each commit of its
- * subtree, so it shows directly whether TransactionHistory re-rendered.
+ * optimistic balance update). TransactionHistory's own body renders the card
+ * title on every pass, so counting CardTitle renders shows directly whether
+ * TransactionHistory re-rendered or React.memo bailed out.
+ *
+ * (A <Profiler> around the component cannot show this: React reports a commit
+ * for the Profiler whenever its parent re-renders, even when the memoized
+ * child inside it bails out.)
  */
 describe("TransactionHistory memoization", () => {
   const transactions = [tx(), tx({ id: "t2", amount: 250 })];
   const noop = () => {};
 
-  function WalletPageStandIn({ onRender }: { onRender: React.ProfilerOnRenderCallback }) {
+  beforeEach(() => {
+    mockCardTitleRender.mockClear();
+  });
+
+  function WalletPageStandIn() {
     const [balance, setBalance] = React.useState(0);
     const [rows, setRows] = React.useState(transactions);
     return (
@@ -108,41 +132,36 @@ describe("TransactionHistory memoization", () => {
         <p>₦{balance} balance</p>
         <button onClick={() => setBalance((b) => b + 100)}>sse balance update</button>
         <button onClick={() => setRows((r) => [...r, tx({ id: "t3", amount: 999 })])}>new trade</button>
-        <Profiler id="history" onRender={onRender}>
-          <TransactionHistory
-            transactions={rows}
-            loading={false}
-            page={1}
-            pageSize={10}
-            totalTrades={rows.length}
-            totalPages={1}
-            onPageChange={noop}
-          />
-        </Profiler>
+        <TransactionHistory
+          transactions={rows}
+          loading={false}
+          page={1}
+          pageSize={10}
+          totalTrades={rows.length}
+          totalPages={1}
+          onPageChange={noop}
+        />
       </>
     );
   }
 
   it("does not re-render on unrelated parent updates", () => {
-    const onRender = jest.fn();
-    render(<WalletPageStandIn onRender={onRender} />);
-    expect(onRender).toHaveBeenCalledTimes(1); // mount
+    render(<WalletPageStandIn />);
+    expect(mockCardTitleRender).toHaveBeenCalledTimes(1); // mount
 
     fireEvent.click(screen.getByText("sse balance update"));
     fireEvent.click(screen.getByText("sse balance update"));
 
     expect(screen.getByText("₦200 balance")).toBeInTheDocument();
-    expect(onRender).toHaveBeenCalledTimes(1);
+    expect(mockCardTitleRender).toHaveBeenCalledTimes(1);
   });
 
   it("re-renders when its transactions change", () => {
-    const onRender = jest.fn();
-    render(<WalletPageStandIn onRender={onRender} />);
+    render(<WalletPageStandIn />);
 
     fireEvent.click(screen.getByText("new trade"));
 
-    expect(onRender).toHaveBeenCalledTimes(2);
-    expect(onRender.mock.calls[1]![1]).toBe("update");
+    expect(mockCardTitleRender).toHaveBeenCalledTimes(2);
     expect(screen.getByText("₦999")).toBeInTheDocument();
   });
 });

@@ -1,11 +1,18 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, fn, userEvent, within } from "@storybook/test";
 import React from "react";
-import { Table, THead, TBody, TR, TH, TD, TableEmptyState } from "./Table";
+import { Table, THead, TBody, TR, TH, TD, TableEmptyState, type TableProps } from "./Table";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
 
-const meta: Meta<typeof Table> = {
+/**
+ * Story args: the table's own props plus the row-action callback the Default
+ * story wires to its "View" buttons. `onRowAction` is not a `Table` prop, so it
+ * is declared here and kept off the `<table>` element.
+ */
+type TableStoryArgs = TableProps & { onRowAction?: (id: string) => void };
+
+const meta: Meta<TableStoryArgs> = {
   title: "UI/Table",
   component: Table,
   tags: ["autodocs"],
@@ -18,7 +25,7 @@ const meta: Meta<typeof Table> = {
 };
 
 export default meta;
-type Story = StoryObj<typeof Table>;
+type Story = StoryObj<TableStoryArgs>;
 
 const sampleTrades = [
   {
@@ -61,7 +68,7 @@ export const Default: Story = {
       description: "Fired when a row action button is clicked",
     },
   },
-  render: (args) => (
+  render: ({ onRowAction, ...args }) => (
     <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700">
       <Table {...args} caption={args.caption || "Recent trades"}>
         <THead>
@@ -89,7 +96,7 @@ export const Default: Story = {
                   variant="ghost"
                   size="sm"
                   aria-label={`View trade ${t.id}`}
-                  onClick={() => args.onRowAction?.(t.id)}
+                  onClick={() => onRowAction?.(t.id)}
                 >
                   View
                 </Button>
