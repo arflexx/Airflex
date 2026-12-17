@@ -59,3 +59,34 @@ pub fn add_volume(total: i128, volume: i128) -> i128 {
 pub fn bump_counter(count: u32) -> u32 {
     count.saturating_add(1)
 }
+
+/// Result of a (partial) fill against an offer of `quantity` units.
+#[allow(dead_code)] // driven by the `marketplace_partial_fill` fuzz target (#863)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FillOutcome {
+    /// Units filled on the offer after this fill.
+    pub filled: i128,
+    /// Units still open after this fill.
+    pub remaining: i128,
+}
+
+/// Applies a fill of `fill` units to an offer of `quantity` units of which
+/// `filled` are already taken. Returns `None` when the offer is invalid
+/// (`quantity <= 0`, `filled` outside `0..=quantity`), when `fill` is not
+/// positive, or when it exceeds the open remainder. A fill equal to the
+/// remainder completes the offer (`remaining == 0`).
+#[allow(dead_code)] // driven by the `marketplace_partial_fill` fuzz target (#863)
+pub fn fill_offer(quantity: i128, filled: i128, fill: i128) -> Option<FillOutcome> {
+    if quantity <= 0 || filled < 0 || filled > quantity || fill <= 0 {
+        return None;
+    }
+    let remaining = quantity.checked_sub(filled)?;
+    if fill > remaining {
+        return None;
+    }
+    let filled = filled.checked_add(fill)?;
+    Some(FillOutcome {
+        filled,
+        remaining: remaining - fill,
+    })
+}

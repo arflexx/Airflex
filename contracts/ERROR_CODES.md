@@ -4,7 +4,8 @@ This document lists all error codes thrown by the AirFlex Escrow and Marketplace
 
 Discriminants are the values of the `ContractError` enum in
 `contracts/escrow/src/lib.rs` and `contracts/marketplace/src/lib.rs`. Codes `1`–`14`
-are shared by both contracts; escrow appends `15`–`17`. The server-side mirror in
+are shared by both contracts; escrow appends `15`–`19` and `22`, marketplace appends
+`15`, `16`, `18`, `20` and `21`. The server-side mirror in
 `server/src/services/contractErrors.ts` maps every code back to a typed error.
 
 **Never renumber an existing variant** — new variants are always appended with the
@@ -330,6 +331,54 @@ The following codes are only emitted by `contracts/escrow/src/lib.rs`.
 
 ---
 
+### `18` — `DisputeCooldownActive`
+
+| Field | Value |
+|---|---|
+| **Numeric value** | `18` |
+| **Contract** | Escrow only |
+| **Relevant function** | `flag_dispute` |
+
+**Description:** `flag_dispute` was called on a trade before the dispute cooldown (`DisputeCooldownSecs`, set at `initialize`) has elapsed since the previous dispute flag on the same trade (issue #642).
+
+**Trigger conditions:** `flag_dispute` is called when `ledger.timestamp < LastDisputeAt(trade_id) + dispute_cooldown_seconds`.
+
+**Client-side handling:** Do not retry immediately. Wait until the cooldown has elapsed since the last `flag_dispute` on this trade before flagging again.
+
+---
+
+### `19` — `AmountExceedsMax`
+
+| Field | Value |
+|---|---|
+| **Numeric value** | `19` |
+| **Contract** | Escrow only |
+| **Relevant functions** | `create_listing`, `create_listing_with_hold` |
+
+**Description:** The listing amount is above the admin-configured per-listing cap (`MaxAmount`, issue #636).
+
+**Trigger conditions:** `amount > max_amount()` when creating a listing. The cap is set at `initialize` and changed with `update_max_amount`.
+
+**Client-side handling:** Read `max_amount()` before creating a listing and keep the amount at or below it, or split the trade into several listings.
+
+---
+
+### `22` — `HoldPeriodActive`
+
+| Field | Value |
+|---|---|
+| **Numeric value** | `22` |
+| **Contract** | Escrow only |
+| **Relevant function** | `release_payment` |
+
+**Description:** The fill's minimum hold period has not elapsed yet (issue #865). Listings created with `create_listing_with_hold` keep each fill's funds in escrow for `hold_period` seconds after it was funded, leaving a dispute window.
+
+**Trigger conditions:** `release_payment` is called when `ledger.timestamp < funded_at + hold_period` for that fill. Listings created with `create_listing` have no hold period and never raise this error. (`20` and `21` are skipped because they are used by the marketplace contract.)
+
+**Client-side handling:** Read `get_hold_period(trade_id)` and the fill's funding time, and retry `release_payment` once the hold period has passed.
+
+---
+
 ## Marketplace-Only Error Codes
 
 The following codes are only emitted by `contracts/marketplace/src/lib.rs`.
@@ -351,6 +400,22 @@ escrow contract, and off-chain decoders share one code table.
 **Trigger conditions:** `create_listing` is called when `ActiveListingCount` for the seller is already at or above `MAX_ACTIVE_LISTINGS_PER_SELLER`.
 
 **Client-side handling:** Show the seller their current active listing count. Prompt them to cancel an existing listing via `cancel_listing`, wait for a buyer to purchase one, or allow an expired listing to be closed via `close_expired_listing` before creating a new one.
+
+---
+
+### `16` — `InvalidNonce`
+
+| Field | Value |
+|---|---|
+| **Numeric value** | `16` |
+| **Contract** | Marketplace only |
+| **Relevant function** | `purchase_with_auth` |
+
+**Description:** The authorization nonce is not strictly greater than the last nonce this buyer has consumed, so the call is a replayed or out-of-order authorization (issue #512).
+
+**Trigger conditions:** `purchase_with_auth` is called with `auth_nonce <= last_used_nonce(buyer)`. Rejected before any funds move.
+
+**Client-side handling:** Generate a fresh, strictly increasing nonce for every `purchase_with_auth` call and have the buyer sign a new authorization. Never resubmit a previously signed authorization.
 
 ---
 
@@ -428,6 +493,9 @@ New codes are always appended; existing values are never changed.
 | `15` | `PauseCooldownNotExpired` | Pause cooldown window (5 minutes) has not elapsed before `unpause`. | `unpause` |
 | `16` | `InvalidCategory` | `asset_type` symbol is not on the admin-managed allowed categories list. | `create_listing` |
 | `17` | `DuplicateFill` | Buyer already holds an active sub-escrow on this trade (issue #294). | `deposit_to_escrow` |
+| `18` | `DisputeCooldownActive` | `flag_dispute` called again before the dispute cooldown elapsed (issue #642). | `flag_dispute` |
+| `19` | `AmountExceedsMax` | Listing amount is above the admin-configured `MaxAmount` (issue #636). | `create_listing`, `create_listing_with_hold` |
+| `22` | `HoldPeriodActive` | Fill's hold period (`funded_at + hold_period`) has not elapsed (issue #865). | `release_payment` |
 
 ## Marketplace Contract — Canonical Error Code Table
 
@@ -451,9 +519,18 @@ New codes are always appended; existing values are never changed.
 | `13` | `FillAlreadyProcessed` | (Reserved — not currently used by Marketplace.) | — |
 | `14` | `NotAParty` | Recipient is not the seller or the recorded buyer of this listing. | `resolve_dispute` |
 | `15` | `StorageLimitExceeded` | Seller has reached the active listing cap (`MAX_ACTIVE_LISTINGS_PER_SELLER = 10`). | `create_listing` |
+| `16` | `InvalidNonce` | Replayed or out-of-order authorization nonce (issue #512). | `purchase_with_auth` |
 | `18` | `ReentrancyDetected` | Reentrant call detected during a purchase or settlement operation (issue #507). | `deposit_to_escrow`, `release_payment`, `cancel_and_refund`, `resolve_dispute` |
 | `20` | `OfferExpired` | Ledger time exceeds the offer's `expires_at` (issue #637). | `accept_offer` |
 | `21` | `ExpiryTooFar` | Expiry is more than 30 days after the offer's creation (issue #637). | `create_offer`, `create_listing`, `update_listing` |
+
+## Keeping This File in Sync
+
+Every `ContractError` variant in `escrow/src/lib.rs` and `marketplace/src/lib.rs`
+must have an entry here (code, name, description and raising function).
+`scripts/check_error_codes.sh` fails when a variant is missing from this file and
+runs in CI (`contracts` job). Run it locally from `contracts/` before opening a PR
+that adds an error variant.
 
 ## Handling Errors
 

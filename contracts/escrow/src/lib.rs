@@ -50,6 +50,13 @@ pub enum DataKey {
     /// single listing may lock (issue #636). Set at `initialize`, updated via
     /// `update_max_amount`.
     MaxAmount,
+    /// Minimum hold period in seconds between a fill being funded and its
+    /// payment being releasable (issue #865). Set at listing creation, keyed
+    /// by trade id. Absent means no hold period.
+    HoldPeriod(u64),
+    /// Ledger timestamp at which a fill was funded, keyed by
+    /// `(trade_id, fill_id)` (issue #865).
+    FundedAt(u64, u64),
 }
 
 pub const EMERGENCY_TIMELOCK_SECS: u64 = 72 * 60 * 60; // 72 hours = 259,200 seconds
@@ -178,6 +185,9 @@ pub enum ContractError {
     /// `create_listing` amount is above the admin-configured `MaxAmount`
     /// (issue #636).
     AmountExceedsMax = 19,
+    /// `release_payment` was called before `funded_at + hold_period`
+    /// (issue #865).
+    HoldPeriodActive = 22,
 }
 
 // ---------------------------------------------------------------------------
@@ -439,6 +449,23 @@ impl EscrowContract {
         asset_type: Symbol,
         expires_at: u64,
     ) -> Result<u64, ContractError> {
+        Self::create_listing_with_hold(env, seller, token, amount, asset_type, expires_at, 0)
+    }
+
+    /// Same as [`create_listing`](Self::create_listing) but with a minimum
+    /// hold period (issue #865): each fill's payment can only be released
+    /// `hold_period` seconds after it was funded, leaving a dispute window.
+    /// `hold_period` may not exceed `MAX_EXPIRY_SECS` (30 days); larger values
+    /// return `InvalidExpiry`.
+    pub fn create_listing_with_hold(
+        env: Env,
+        seller: Address,
+        token: Address,
+        amount: i128,
+        asset_type: Symbol,
+        expires_at: u64,
+        hold_period: u64,
+    ) -> Result<u64, ContractError> {
         seller.require_auth();
         require_not_paused(&env)?;
 
@@ -472,6 +499,9 @@ impl EscrowContract {
         if !arithmetic::is_valid_expiry(now, expires_at) {
             return Err(ContractError::InvalidExpiry);
         }
+        if hold_period > arithmetic::MAX_EXPIRY_SECS {
+            return Err(ContractError::InvalidExpiry);
+        }
 
         let id: u64 = env
             .storage()
@@ -496,6 +526,14 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .extend_ttl(&DataKey::Trade(id), 17_280, 17_280 * 30);
+        if hold_period > 0 {
+            env.storage()
+                .persistent()
+                .set(&DataKey::HoldPeriod(id), &hold_period);
+            env.storage()
+                .persistent()
+                .extend_ttl(&DataKey::HoldPeriod(id), 17_280, 17_280 * 30);
+        }
 
         env.events()
             .publish((topic_created(), asset_type), (id, seller.clone(), amount));
@@ -709,6 +747,14 @@ impl EscrowContract {
         env.storage()
             .persistent()
             .set(&DataKey::SubEscrow(trade_id, fill_id), &sub_escrow);
+        env.storage()
+            .persistent()
+            .set(&DataKey::FundedAt(trade_id, fill_id), &now);
+        env.storage().persistent().extend_ttl(
+            &DataKey::FundedAt(trade_id, fill_id),
+            17_280,
+            17_280 * 30,
+        );
 
         // Record dispute window close deadline (Issue #504)
         let window_close = arithmetic::deadline(now, DISPUTE_WINDOW_SECS);
@@ -758,6 +804,23 @@ impl EscrowContract {
 
         if sub_escrow.released || sub_escrow.refunded {
             return Err(ContractError::FillAlreadyProcessed);
+        }
+
+        // Time-lock (issue #865): no release before funded_at + hold_period.
+        let hold_period: u64 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::HoldPeriod(trade_id))
+            .unwrap_or(0);
+        if hold_period > 0 {
+            let funded_at: u64 = env
+                .storage()
+                .persistent()
+                .get(&DataKey::FundedAt(trade_id, fill_id))
+                .unwrap_or(0);
+            if env.ledger().timestamp() < arithmetic::deadline(funded_at, hold_period) {
+                return Err(ContractError::HoldPeriodActive);
+            }
         }
 
         let token_client = token::Client::new(&env, &trade.token);
@@ -1390,6 +1453,41 @@ impl EscrowContract {
         Ok(trade)
     }
 
+    /// Read-only: token balance currently held in escrow for `escrow_id`
+    /// (issue #866), i.e. the sum of every fill not yet released or refunded.
+    pub fn get_balance(env: Env, escrow_id: u64) -> Result<i128, ContractError> {
+        if !env.storage().persistent().has(&DataKey::Trade(escrow_id)) {
+            return Err(ContractError::TradeNotFound);
+        }
+        let fill_count: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TradeFillCounter(escrow_id))
+            .unwrap_or(0);
+        let mut balance: i128 = 0;
+        for fill_id in 1..=fill_count {
+            if let Some(sub) = env
+                .storage()
+                .persistent()
+                .get::<_, SubEscrow>(&DataKey::SubEscrow(escrow_id, fill_id))
+            {
+                if !sub.released && !sub.refunded {
+                    balance = arithmetic::accumulate(balance, sub.amount)
+                        .ok_or(ContractError::InsufficientFunds)?;
+                }
+            }
+        }
+        Ok(balance)
+    }
+
+    /// Read-only: hold period (seconds) configured for a trade; 0 if none.
+    pub fn get_hold_period(env: Env, trade_id: u64) -> u64 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::HoldPeriod(trade_id))
+            .unwrap_or(0)
+    }
+
     pub fn trade_count(env: Env) -> u64 {
         env.storage()
             .instance()
@@ -1938,6 +2036,112 @@ mod test {
 
         client.release_payment(&trade_id, &2);
         assert_eq!(client.get_trade(&trade_id).status, TradeStatus::Completed);
+    }
+
+    // -----------------------------------------------------------------------
+    // Issue #865: hold period on release_payment
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_release_before_hold_period_fails() {
+        let (env, client, _admin, seller, buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        let trade_id = client.create_listing_with_hold(
+            &seller,
+            &token,
+            &500_0000000i128,
+            &symbol_short!("DATA"),
+            &(1_000_000 + 86_400),
+            &3_600u64,
+        );
+        assert_eq!(client.get_hold_period(&trade_id), 3_600);
+        client.deposit_to_escrow(&buyer, &trade_id, &500_0000000i128);
+
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000 + 3_599);
+        assert_eq!(
+            client.try_release_payment(&trade_id, &1),
+            Err(Ok(ContractError::HoldPeriodActive))
+        );
+        assert_eq!(client.get_balance(&trade_id), 500_0000000i128);
+    }
+
+    #[test]
+    fn test_release_after_hold_period_succeeds() {
+        let (env, client, _admin, seller, buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        let trade_id = client.create_listing_with_hold(
+            &seller,
+            &token,
+            &500_0000000i128,
+            &symbol_short!("DATA"),
+            &(1_000_000 + 86_400),
+            &3_600u64,
+        );
+        client.deposit_to_escrow(&buyer, &trade_id, &500_0000000i128);
+
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000 + 3_600);
+        client.release_payment(&trade_id, &1);
+        assert_eq!(client.get_trade(&trade_id).status, TradeStatus::Completed);
+        assert_eq!(TokenClient::new(&env, &token).balance(&seller), 500_0000000i128);
+    }
+
+    #[test]
+    fn test_hold_period_above_max_rejected() {
+        let (env, client, _admin, seller, _buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        let result = client.try_create_listing_with_hold(
+            &seller,
+            &token,
+            &500_0000000i128,
+            &symbol_short!("DATA"),
+            &(1_000_000 + 86_400),
+            &(arithmetic::MAX_EXPIRY_SECS + 1),
+        );
+        assert_eq!(result, Err(Ok(ContractError::InvalidExpiry)));
+    }
+
+    // -----------------------------------------------------------------------
+    // Issue #866: get_balance view
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_get_balance_empty_escrow() {
+        let (env, client, _admin, seller, _buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        let trade_id = client.create_listing(
+            &seller,
+            &token,
+            &500_0000000i128,
+            &symbol_short!("DATA"),
+            &(1_000_000 + 86_400),
+        );
+        assert_eq!(client.get_balance(&trade_id), 0);
+        assert_eq!(
+            client.try_get_balance(&999),
+            Err(Ok(ContractError::TradeNotFound))
+        );
+    }
+
+    #[test]
+    fn test_get_balance_funded_then_released() {
+        let (env, client, _admin, seller, buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        let trade_id = client.create_listing(
+            &seller,
+            &token,
+            &500_0000000i128,
+            &symbol_short!("DATA"),
+            &(1_000_000 + 86_400),
+        );
+        client.deposit_to_escrow(&buyer, &trade_id, &200_0000000i128);
+        assert_eq!(client.get_balance(&trade_id), 200_0000000i128);
+        assert_eq!(
+            client.get_balance(&trade_id),
+            TokenClient::new(&env, &token).balance(&client.address)
+        );
+
+        client.release_payment(&trade_id, &1);
+        assert_eq!(client.get_balance(&trade_id), 0);
     }
 
     #[test]
