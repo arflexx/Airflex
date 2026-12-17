@@ -28,64 +28,81 @@ export SOROBAN_ADMIN_ADDRESS="G..."
 
 ## Contract Functions
 
-### `initialize(admin: Address)`
-Sets the admin address and seeds the listing counter. Can only be called once after deployment.
+All functions are methods of `MarketplaceContract` and take `env: Env` as
+their implicit first argument (omitted below). Fallible functions return
+`Result<T, ContractError>`; the listed error codes are the `ContractError`
+variants each one can return (numeric values in
+[`contracts/ERROR_CODES.md`](../ERROR_CODES.md)). Every state-mutating call
+except the admin-only allowlist/pause/admin functions and `emergency_withdraw`
+first checks the pause flag and returns `ContractPaused` (`9`) while paused.
 
-### `create_listing(seller, token, price, asset_category, asset_type, quantity, expires_at) → u64`
-Called by the seller to post a new airtime/data offer. Returns the listing ID.
+### Types
 
-- `asset_category`: `Airtime` or `Data`
-- `asset_type`: Symbol identifying the carrier, e.g. `MTN`, `AIRTEL`, `GLO`
-- `token`: Address of the payment token (USDC/NGNC)
-- `expires_at`: Ledger timestamp (seconds), in the future and at most 30 days
-  away — see [Offer Expiry](#offer-expiry-issue-637)
+| Type | Definition |
+|---|---|
+| `AssetCategory` | enum `Airtime \| Data` |
+| `ListingStatus` | enum `Active \| Sold \| Released \| Cancelled` |
+| `Listing` | `{ id: u64, seller: Address, token: Address, price: i128, quantity: i128, status: ListingStatus, expires_at: u64, buyer: Option<Address> }` |
+| `ListingMetadata` | `{ asset_category: AssetCategory, asset_type: Symbol, created_at: u64 }` |
+| `ListingDetails` | `{ listing: Listing, metadata: ListingMetadata }` |
+| `Reputation` | `{ completed_trades: u32, disputed_trades: u32, total_volume: i128 }` |
 
-### `create_offer(seller, token, price, asset_category, asset_type, quantity, expires_at) → u64`
-Posts an offer that must carry an expiry. Creates the same record as
-`create_listing`, under the same 30-day cap, and returns its ID.
+### Administration
 
-### `accept_offer(buyer, offer_id)`
-Called by the buyer to accept an offer and lock `price` tokens in the contract.
-Returns `OfferExpired` once the ledger time exceeds `expires_at`.
+| Function | Returns | Auth | Errors |
+|---|---|---|---|
+| `initialize(admin: Address)` | `Result<(), ContractError>` | `admin` | `AlreadyInitialized` (1) |
+| `add_allowed_token(token: Address)` | `Result<(), ContractError>` | admin | `Unauthorized` (2) if no admin is set |
+| `remove_allowed_token(token: Address)` | `Result<(), ContractError>` | admin | `Unauthorized` (2) if no admin is set |
+| `pause()` | `Result<(), ContractError>` | admin | `Unauthorized` (2) |
+| `unpause()` | `Result<(), ContractError>` | admin | `Unauthorized` (2) |
+| `transfer_admin(new_admin: Address)` | `Result<(), ContractError>` | admin | `Unauthorized` (2) |
+| `emergency_withdraw(token: Address, recipient: Address, amount: i128)` | `Result<(), ContractError>` | admin | `Unauthorized` (2), `WrongStatus` (4) if not paused, `InvalidAmount` (12) if `amount <= 0`, `TimelockNotExpired` (10) within 72 h of pausing, `InsufficientFunds` (6) |
 
-### `expire_offer(seller, offer_id)`
-**Seller-only.** Cancels the seller's own expired offer and deletes its storage.
-Returns `TimelockNotExpired` if the offer has not expired; use `cancel_listing`
-to withdraw a live offer.
+### Listings and offers
 
-### `deposit_to_escrow(buyer, listing_id)`
-Called by the buyer to lock funds. Transfers `listing.price` tokens from buyer to the contract.
+| Function | Returns | Auth | Errors |
+|---|---|---|---|
+| `create_listing(seller: Address, token: Address, price: i128, asset_category: AssetCategory, asset_type: Symbol, quantity: i128, expires_at: u64)` | `Result<u64, ContractError>` (new listing ID) | `seller` | `ContractPaused` (9), `UnsupportedToken` (11), `InvalidAmount` (12) if `price` or `quantity` `<= 0`, `InvalidExpiry` (7), `ExpiryTooFar` (21), `StorageLimitExceeded` (15) past 10 active listings |
+| `create_offer(seller: Address, token: Address, price: i128, asset_category: AssetCategory, asset_type: Symbol, quantity: i128, expires_at: u64)` | `Result<u64, ContractError>` (new offer ID) | `seller` | same as `create_listing` |
+| `update_listing(seller: Address, listing_id: u64, new_price: i128, new_expires_at: u64)` | `Result<(), ContractError>` | `seller` | `ContractPaused` (9), `InvalidAmount` (12), `InvalidExpiry` (7), `TradeNotFound` (3), `Unauthorized` (2) if not the seller, `WrongStatus` (4) if not `Active`, `ExpiryTooFar` (21) |
+| `cancel_listing(seller: Address, listing_id: u64)` | `Result<(), ContractError>` | `seller` | `ContractPaused` (9), `TradeNotFound` (3), `Unauthorized` (2), `WrongStatus` (4) |
+| `close_expired_listing(listing_id: u64)` | `Result<(), ContractError>` | anyone | `ContractPaused` (9), `TradeNotFound` (3), `WrongStatus` (4), `TradeExpired` (5) if not yet expired |
+| `expire_offer(seller: Address, offer_id: u64)` | `Result<(), ContractError>` | `seller` | `ContractPaused` (9), `TradeNotFound` (3), `WrongStatus` (4), `Unauthorized` (2), `TimelockNotExpired` (10) if not yet expired |
 
-### `release_payment(listing_id)`
-**Admin-only.** Transfers escrowed funds to the seller and increments their reputation score.
+### Purchasing and settlement
 
-### `cancel_and_refund(buyer, listing_id)`
-**Admin-only.** Refunds the buyer and increments the seller's `disputed_trades` count.
+| Function | Returns | Auth | Errors |
+|---|---|---|---|
+| `accept_offer(buyer: Address, offer_id: u64)` | `Result<(), ContractError>` | `buyer` | `ContractPaused` (9), `TradeNotFound` (3), `WrongStatus` (4), `OfferExpired` (20), `Unauthorized` (2) if buyer is the seller |
+| `deposit_to_escrow(buyer: Address, listing_id: u64)` | `Result<(), ContractError>` | `buyer` | `ContractPaused` (9), `TradeNotFound` (3), `WrongStatus` (4), `TradeExpired` (5), `Unauthorized` (2) if buyer is the seller |
+| `purchase_with_auth(buyer: Address, listing_id: u64, auth_nonce: u64)` | `Result<(), ContractError>` | `buyer` | `ContractPaused` (9), `InvalidNonce` (16), plus the `deposit_to_escrow` errors |
+| `release_payment(listing_id: u64)` | `Result<(), ContractError>` | admin | `ContractPaused` (9), `Unauthorized` (2), `ReentrancyDetected` (18), `TradeNotFound` (3), `WrongStatus` (4) if not `Sold` |
+| `cancel_and_refund(buyer: Address, listing_id: u64)` | `Result<(), ContractError>` | admin | `ContractPaused` (9), `Unauthorized` (2) (also if `buyer` is not the listing's buyer), `ReentrancyDetected` (18), `TradeNotFound` (3), `WrongStatus` (4) |
+| `resolve_dispute(listing_id: u64, recipient: Address)` | `Result<(), ContractError>` | admin | `ContractPaused` (9), `Unauthorized` (2), `ReentrancyDetected` (18), `TradeNotFound` (3), `WrongStatus` (4), `NotAParty` (14) if `recipient` is neither buyer nor seller |
 
-### `resolve_dispute(listing_id, recipient)`
-**Admin-only.** Transfers funds to the specified recipient (buyer or seller) to resolve a dispute.
+### Views (not blocked by pause)
 
-### `get_listing(listing_id) → Listing`
-Returns the **hot** listing fields only: `id`, `seller`, `token`, `price`,
-`quantity`, `status`, `expires_at`, `buyer`. This is what every state-mutating
-call (`deposit_to_escrow`, `release_payment`, `cancel_and_refund`,
-`resolve_dispute`, `update_listing`, `cancel_listing`) reads on every
-invocation, so it is kept in its own compact ledger entry.
+| Function | Returns | Errors |
+|---|---|---|
+| `get_listing(listing_id: u64)` | `Result<Listing, ContractError>` — hot fields only | `TradeNotFound` (3) |
+| `get_listing_details(listing_id: u64)` | `Result<ListingDetails, ContractError>` — hot + cold fields | `TradeNotFound` (3) |
+| `get_listings_by_token(token: Address)` | `Vec<Listing>` — listings paid in `token`, ascending ID, at most 50 | — |
+| `get_reputation(user: Address)` | `Reputation` (zeroed if none) | — |
+| `get_allowed_tokens()` | `Vec<Address>` | — |
+| `get_active_listing_count(seller: Address)` | `u32` | — |
+| `balance(token: Address)` | `i128` — contract's balance of `token` | — |
+| `listing_count()` | `u64` — total listings ever created | — |
+| `get_admin()` | `Result<Address, ContractError>` | `Unauthorized` (2) if not initialized |
+| `is_paused()` | `bool` | — |
 
-### `get_listing_details(listing_id) → ListingDetails`
-Returns both the hot `Listing` record above **and** the cold metadata:
-`asset_category`, `asset_type`, `created_at`. Use this only when the
-descriptive/display fields are actually needed — most callers should prefer
-`get_listing`.
+### Notes
 
-### `get_reputation(user: Address) → Reputation`
-Returns a seller's on-chain reputation: `completed_trades`, `disputed_trades`, `total_volume`.
-
-### `listing_count() → u64`
-Returns the total number of listings ever created.
-
-### `pause()` / `unpause()`
-Admin-only circuit breakers.
+- `get_listing` returns the **hot** listing record only; `get_listing_details`
+  also reads the cold `ListingMetadata` (see the storage layout below).
+- `release_payment` moves a `Sold` listing to `Released` and credits the
+  seller's reputation; `cancel_and_refund` refunds the buyer and increments
+  `disputed_trades`.
 
 ---
 

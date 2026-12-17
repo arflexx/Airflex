@@ -46,6 +46,9 @@ pub enum DataKey {
 
 pub const EMERGENCY_TIMELOCK_SECS: u64 = 72 * 60 * 60; // 72 hours = 259,200 seconds
 
+/// Maximum number of listings returned by `get_listings_by_token` (issue #869).
+pub const MAX_LISTINGS_BY_TOKEN: u32 = 50;
+
 /// Maximum number of active listings allowed per seller to prevent storage exhaustion (Issue #505).
 pub const MAX_ACTIVE_LISTINGS_PER_SELLER: u32 = 10;
 
@@ -1113,6 +1116,30 @@ impl MarketplaceContract {
             .ok_or(ContractError::TradeNotFound)?;
 
         Ok(ListingDetails { listing, metadata })
+    }
+
+    /// Returns listings whose payment token is `token` (issue #869), in
+    /// ascending listing-id order, capped at `MAX_LISTINGS_BY_TOKEN` (50)
+    /// results. Listings whose storage was removed (e.g. expired offers) are
+    /// skipped. Returns an empty vector when nothing matches.
+    pub fn get_listings_by_token(env: Env, token: Address) -> Vec<Listing> {
+        let mut out: Vec<Listing> = Vec::new(&env);
+        let counter: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::ListingCounter)
+            .unwrap_or(0u64);
+        let storage = env.storage().persistent();
+        let mut id: u64 = 1;
+        while id <= counter && out.len() < MAX_LISTINGS_BY_TOKEN {
+            if let Some(listing) = storage.get::<DataKey, Listing>(&DataKey::Listing(id)) {
+                if listing.token == token {
+                    out.push_back(listing);
+                }
+            }
+            id += 1;
+        }
+        out
     }
 
     /// Returns the reputation record for a given address.
@@ -2556,5 +2583,84 @@ mod test {
             arithmetic::check_expiry(now, now, now),
             ExpiryCheck::NotInFuture
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Issue #869 — get_listings_by_token
+    // -----------------------------------------------------------------------
+
+    fn create_n(
+        env: &Env,
+        client: &MarketplaceContractClient<'static>,
+        token: &Address,
+        n: u32,
+    ) {
+        for _ in 0..n {
+            let seller = Address::generate(env);
+            client.create_listing(
+                &seller,
+                token,
+                &1_000i128,
+                &AssetCategory::Airtime,
+                &symbol_short!("MTN"),
+                &10i128,
+                &(1_000_000 + 86_400),
+            );
+        }
+    }
+
+    #[test]
+    fn test_get_listings_by_token_empty() {
+        let (env, client, _admin, _seller, _buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        assert!(client.get_listings_by_token(&token).is_empty());
+
+        let other = env
+            .register_stellar_asset_contract_v2(Address::generate(&env))
+            .address();
+        create_n(&env, &client, &token, 2);
+        assert!(client.get_listings_by_token(&other).is_empty());
+    }
+
+    #[test]
+    fn test_get_listings_by_token_single() {
+        let (env, client, _admin, _seller, _buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        let other = env
+            .register_stellar_asset_contract_v2(Address::generate(&env))
+            .address();
+        client.add_allowed_token(&other);
+
+        create_n(&env, &client, &token, 2);
+        create_n(&env, &client, &other, 1);
+
+        let result = client.get_listings_by_token(&other);
+        assert_eq!(result.len(), 1);
+        let listing = result.get(0).unwrap();
+        assert_eq!(listing.id, 3);
+        assert_eq!(listing.token, other);
+    }
+
+    #[test]
+    fn test_get_listings_by_token_multiple_and_capped() {
+        let (env, client, _admin, _seller, _buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        let other = env
+            .register_stellar_asset_contract_v2(Address::generate(&env))
+            .address();
+        client.add_allowed_token(&other);
+
+        create_n(&env, &client, &token, 3);
+        create_n(&env, &client, &other, 2);
+        let result = client.get_listings_by_token(&token);
+        assert_eq!(result.len(), 3);
+        for listing in result.iter() {
+            assert_eq!(listing.token, token);
+        }
+
+        create_n(&env, &client, &token, 55);
+        let capped = client.get_listings_by_token(&token);
+        assert_eq!(capped.len(), MAX_LISTINGS_BY_TOKEN);
+        assert_eq!(capped.get(0).unwrap().id, 1);
     }
 }

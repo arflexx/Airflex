@@ -679,6 +679,7 @@ impl EscrowContract {
         token_client.transfer(&buyer, &env.current_contract_address(), &fill_amount);
 
         trade.filled_amount = new_filled_amount;
+        arithmetic::check_invariants(trade.total_amount, trade.filled_amount);
         if trade.filled_amount == trade.total_amount {
             trade.status = TradeStatus::Locked;
         } else {
@@ -1035,6 +1036,7 @@ impl EscrowContract {
         // `Result::Err` the caller can handle instead of a low-level trap.
         trade.filled_amount = arithmetic::apply_refund(trade.filled_amount, refunded_amount)
             .ok_or(ContractError::InsufficientFunds)?;
+        arithmetic::check_invariants(trade.total_amount, trade.filled_amount);
 
         if is_admin {
             trade.status = TradeStatus::Cancelled;
@@ -2548,6 +2550,41 @@ mod test {
     // -----------------------------------------------------------------------
     // Issue #644 — arithmetic edge cases covered by the fuzz targets
     // -----------------------------------------------------------------------
+
+    // -----------------------------------------------------------------------
+    // Issue #867 — filled_amount <= total invariant
+    // -----------------------------------------------------------------------
+
+    /// Replays the `seed_overfill` fuzz corpus entry *without* the
+    /// `apply_fill` guard, i.e. the way a buggy `filled += fill` would, and
+    /// checks that `check_invariants` catches the overfill in a debug build.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "filled_amount exceeds total_amount")]
+    fn test_check_invariants_triggers_on_seed_overfill() {
+        let seed: &[u8] =
+            include_bytes!("../../fuzz/corpus/escrow_arithmetic/seed_overfill");
+        let mut total_bytes = [0u8; 16];
+        total_bytes.copy_from_slice(&seed[..16]);
+        let total = i128::from_le_bytes(total_bytes);
+
+        // Skip `now` and `expires_at` (8 + 8 bytes), then 17-byte ops.
+        let mut filled: i128 = 0;
+        for op in seed[32..].chunks(17) {
+            let mut amount = [0u8; 16];
+            let n = op.len().saturating_sub(1).min(16);
+            amount[..n].copy_from_slice(&op[1..1 + n]);
+            filled += i128::from_le_bytes(amount);
+            arithmetic::check_invariants(total, filled);
+        }
+    }
+
+    #[test]
+    fn test_check_invariants_accepts_valid_states() {
+        arithmetic::check_invariants(10, 0);
+        arithmetic::check_invariants(10, 4);
+        arithmetic::check_invariants(10, 10);
+    }
 
     #[test]
     fn test_arithmetic_rejects_overflow_and_underflow() {
