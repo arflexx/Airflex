@@ -351,7 +351,14 @@ verify_contract() {
     expect "on-chain WASM hash matches" "${HASH}" on_chain_wasm_hash "${ID}"
   fi
   if [[ "$INITIALIZE" == "yes" ]]; then
-    expect "admin is ${SOROBAN_ADMIN_ADDRESS}" "${SOROBAN_ADMIN_ADDRESS}" view "${ID}" get_admin
+    # get_admin must return the address initialize was called with; any
+    # mismatch (or a failed call) aborts with a non-zero exit via `fail`
+    # (issue #870). When the deployer is also the admin, say so explicitly.
+    local ADMIN_DESC="admin is ${SOROBAN_ADMIN_ADDRESS}"
+    if [[ "${SOROBAN_ADMIN_ADDRESS}" == "${DEPLOYER_ADDRESS:-}" ]]; then
+      ADMIN_DESC="admin is the deployer (${DEPLOYER_ADDRESS})"
+    fi
+    expect "${ADMIN_DESC}" "${SOROBAN_ADMIN_ADDRESS}" view "${ID}" get_admin
     expect "contract is not paused" "false" view "${ID}" is_paused
     if [[ "$NAME" == "escrow" && -n "${ESCROW_MAX_AMOUNT_STROOPS:-}" ]]; then
       expect "escrow max amount is set" "${ESCROW_MAX_AMOUNT_STROOPS}" view "${ID}" max_amount
