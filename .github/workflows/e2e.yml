@@ -51,3 +51,46 @@ jobs:
           name: playwright-report
           path: frontend/playwright-report
           retention-days: 7
+
+  # Soroban contract integration tests against the local sandbox (#883).
+  soroban-integration:
+    name: Soroban integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/stellar
+            contracts/target
+          key: soroban-e2e-${{ runner.os }}-${{ hashFiles('contracts/Cargo.lock') }}
+          restore-keys: soroban-e2e-${{ runner.os }}-
+
+      - name: Install stellar-cli
+        run: command -v stellar || cargo install --locked stellar-cli
+
+      - name: Build contract WASM
+        run: make -C contracts wasm
+
+      # Teardown is handled by the always-run step below, so the sandbox is
+      # shut down even if this step fails or the job is cancelled.
+      - name: Start sandbox and run integration-test.sh
+        env:
+          SKIP_BUILD: "1"
+          KEEP_SANDBOX: "1"
+        run: bash tests/soroban/integration-test.sh
+
+      - name: Shut down Soroban sandbox
+        if: always()
+        run: bash tests/soroban/sandbox-down.sh || true
