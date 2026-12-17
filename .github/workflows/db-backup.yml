@@ -37,8 +37,32 @@ concurrency:
 
 jobs:
   backup:
-    name: pg_dump → encrypt → S3
+    name: pg_dump → encrypt → S3 → verify restore
     runs-on: ubuntu-latest
+
+    # Throwaway PostgreSQL used only to prove the backup restores (#882).
+    # It never touches production and disappears with the job.
+    services:
+      restore-db:
+        image: postgres:16
+        env:
+          POSTGRES_USER: verify
+          POSTGRES_PASSWORD: verify
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U verify"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      VERIFY_PGHOST: 127.0.0.1
+      VERIFY_PGPORT: "5432"
+      VERIFY_PGUSER: verify
+      VERIFY_PGPASSWORD: verify
+      VERIFY_DB: restore_verify_${{ github.run_id }}
 
     steps:
       # -----------------------------------------------------------------
@@ -145,6 +169,62 @@ jobs:
           echo "Uploaded to s3://${BACKUP_S3_BUCKET}/${S3_KEY}"
 
       # -----------------------------------------------------------------
+      # 5b. Verify the backup restores (#882)
+      #     Download the LATEST backup object from the bucket, decrypt,
+      #     restore into a temporary database and assert the users table
+      #     has at least one row.
+      # -----------------------------------------------------------------
+      - name: Verify backup restores
+        env:
+          AWS_ACCESS_KEY_ID:     ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION:    ${{ secrets.BACKUP_S3_REGION }}
+          BACKUP_S3_BUCKET:      ${{ secrets.BACKUP_S3_BUCKET }}
+          BACKUP_S3_ENDPOINT:    ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          export PGHOST="$VERIFY_PGHOST" PGPORT="$VERIFY_PGPORT" PGUSER="$VERIFY_PGUSER" PGPASSWORD="$VERIFY_PGPASSWORD"
+
+          # Latest object under backups/ (keys sort by date path + timestamped name).
+          LATEST_KEY=$(aws s3 ls "s3://${BACKUP_S3_BUCKET}/backups/" --recursive \
+            --endpoint-url "${BACKUP_S3_ENDPOINT}" \
+            | awk '{print $4}' | grep '\.sql\.gz\.enc$' | sort | tail -n 1)
+          if [[ -z "${LATEST_KEY}" ]]; then
+            echo "::error::No backup objects found to verify"
+            exit 1
+          fi
+          echo "VERIFIED_KEY=${LATEST_KEY}" >> "$GITHUB_ENV"
+          echo "Verifying s3://${BACKUP_S3_BUCKET}/${LATEST_KEY}"
+
+          aws s3 cp "s3://${BACKUP_S3_BUCKET}/${LATEST_KEY}" verify-backup.sql.gz.enc \
+            --endpoint-url "${BACKUP_S3_ENDPOINT}"
+
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
+            -in verify-backup.sql.gz.enc \
+            -pass "pass:${BACKUP_ENCRYPTION_KEY}" \
+            | gunzip > verify-backup.sql
+
+          createdb "${VERIFY_DB}"
+          psql --quiet -v ON_ERROR_STOP=1 -d "${VERIFY_DB}" -f verify-backup.sql > /dev/null
+
+          USER_COUNT=$(psql -d "${VERIFY_DB}" -tA -c 'SELECT count(*) FROM users;')
+          echo "users rows in restored backup: ${USER_COUNT}"
+          echo "RESTORE_USER_COUNT=${USER_COUNT}" >> "$GITHUB_ENV"
+          if [[ "${USER_COUNT}" -lt 1 ]]; then
+            echo "::error::Restored backup has no rows in users table"
+            exit 1
+          fi
+          echo "Backup restore verification PASSED."
+
+      - name: Tear down verification database
+        if: always()
+        run: |
+          export PGHOST="$VERIFY_PGHOST" PGPORT="$VERIFY_PGPORT" PGUSER="$VERIFY_PGUSER" PGPASSWORD="$VERIFY_PGPASSWORD"
+          dropdb --if-exists "${VERIFY_DB}" || true
+          rm -f verify-backup.sql verify-backup.sql.gz.enc
+
+      # -----------------------------------------------------------------
       # 6. Clean up local files
       # -----------------------------------------------------------------
       - name: Clean up local files
@@ -221,5 +301,6 @@ jobs:
           echo "| Dump size | ${DUMP_SIZE:-n/a}   |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Enc size  | ${ENCRYPTED_SIZE:-n/a} |" >> "$GITHUB_STEP_SUMMARY"
           echo "| S3 key    | \`${S3_KEY:-n/a}\`  |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Restore verified | \`${VERIFIED_KEY:-n/a}\` (users: ${RESTORE_USER_COUNT:-n/a}) |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Trigger   | ${TRIGGER}          |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Reason    | ${REASON}           |" >> "$GITHUB_STEP_SUMMARY"

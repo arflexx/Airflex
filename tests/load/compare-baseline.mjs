@@ -35,9 +35,24 @@ export function readMetrics(filePath) {
   const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
   const metrics = raw.metrics ?? raw;
 
-  const p95 = metrics.http_req_duration?.values?.["p(95)"] ?? null;
-  const failRate = metrics.http_req_failed?.values?.rate ?? null;
-  const rps = metrics.http_reqs?.values?.rate ?? null;
+  // Supports both k6 output shapes:
+  // - handleSummary() data:     metrics.<name>.values.{"p(95)", rate}
+  // - `k6 run --summary-export`: metrics.<name>.{"p(95)", value, rate}
+  //   (this is what run-all.sh produces in CI)
+  const pick = (metric, ...keys) => {
+    if (!metric) return null;
+    for (const source of [metric.values, metric]) {
+      if (!source) continue;
+      for (const key of keys) {
+        if (typeof source[key] === "number") return source[key];
+      }
+    }
+    return null;
+  };
+
+  const p95 = pick(metrics.http_req_duration, "p(95)");
+  const failRate = pick(metrics.http_req_failed, "rate", "value");
+  const rps = pick(metrics.http_reqs, "rate");
 
   return {
     p95Ms: p95 != null ? Math.round(p95 * 10) / 10 : null,
@@ -179,9 +194,20 @@ export function runComparison(options = {}) {
 // CLI Execution
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const reportOnly = process.argv.includes("--report-only") || process.argv.includes("--no-exit");
+  // --require-results: fail when no scenario produced a summary, so a broken
+  // k6 run can't silently pass the regression gate as "all skipped".
+  const requireResults = process.argv.includes("--require-results");
   const comparison = runComparison();
 
   console.log(comparison.report);
+
+  const executed = comparison.results.filter((r) => r.status !== "SKIPPED");
+  if (requireResults && executed.length === 0) {
+    console.error("::error::No k6 summary files found; load test produced no results to compare.");
+    if (!reportOnly) {
+      process.exit(1);
+    }
+  }
 
   if (comparison.hasFailures) {
     for (const failure of comparison.failures) {

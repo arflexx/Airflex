@@ -80,8 +80,18 @@ jobs:
           name: k6-load-results
           path: load-results/*.json
 
+      # Regression gate (#877): runs after the k6 run even when k6's own
+      # thresholds failed, and fails the job when p95 latency degrades by more
+      # than 20% vs tests/load/baseline.json, the error rate exceeds 1%, or
+      # no summaries were produced at all.
+      - name: Unit-test baseline comparison
+        run: node --test tests/load/compare-baseline.test.mjs
+
       - name: Compare against baseline and check regressions
-        run: node tests/load/compare-baseline.mjs >> "$GITHUB_STEP_SUMMARY"
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          node tests/load/compare-baseline.mjs --require-results | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Comment on PR (when triggered from a PR branch)
         if: always() && github.event_name == 'workflow_dispatch'
