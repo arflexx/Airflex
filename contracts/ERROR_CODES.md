@@ -454,6 +454,7 @@ New codes are always appended; existing values are never changed.
 | `18` | `ReentrancyDetected` | Reentrant call detected during a purchase or settlement operation (issue #507). | `deposit_to_escrow`, `release_payment`, `cancel_and_refund`, `resolve_dispute` |
 | `20` | `OfferExpired` | Ledger time exceeds the offer's `expires_at` (issue #637). | `accept_offer` |
 | `21` | `ExpiryTooFar` | Expiry is more than 30 days after the offer's creation (issue #637). | `create_offer`, `create_listing`, `update_listing` |
+| `22` | `AlreadyFilled` | Listing has already been purchased or settled and can no longer be cancelled (issue #873). | `cancel_listing` |
 
 ## Handling Errors
 
