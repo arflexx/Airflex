@@ -138,6 +138,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # Every ContractError variant must be documented (issue #864).
+      - name: Check ERROR_CODES.md is in sync
+        run: bash scripts/check_error_codes.sh
+
       # Rust toolchain pinned to match the Soroban SDK requirement.
       # The `wasm32v1-none` target is required for `stellar contract build`.
       # Pinned to a commit SHA (was `dtolnay/rust-toolchain@stable`, a mutable

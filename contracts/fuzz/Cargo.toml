@@ -27,6 +27,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "marketplace_partial_fill"
+path = "fuzz_targets/marketplace_partial_fill.rs"
+test = false
+doc = false
+bench = false
+
 # Keep overflow detection on in the optimised fuzzing build, so any arithmetic
 # that could wrap aborts the run instead of passing silently.
 [profile.release]

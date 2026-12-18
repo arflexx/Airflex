@@ -24,7 +24,7 @@ test-marketplace:
 # Coverage-guided fuzzing of the escrow and marketplace arithmetic (issue #644).
 # Runs each target from its seed corpus for FUZZ_SECONDS; CI uses the default.
 # Requires a nightly toolchain and `cargo install cargo-fuzz`.
-FUZZ_TARGETS := escrow_arithmetic marketplace_validation
+FUZZ_TARGETS := escrow_arithmetic marketplace_validation marketplace_partial_fill
 FUZZ_SECONDS ?= 60
 
 fuzz:
