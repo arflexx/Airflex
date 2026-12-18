@@ -235,6 +235,14 @@ Events can be indexed by any off-chain listener (e.g. Horizon event stream).
 | `("completed",)` | `(trade_id, seller)` | `release_payment` |
 | `("cancelled",)` | `(trade_id, buyer)` | `cancel_and_refund` |
 | `("disputed",)` | `(trade_id, caller)` | `flag_dispute` |
+| `("admin", "transfer")` | `(old_admin, new_admin)` | `transfer_admin` (legacy tuple form, kept for existing listeners) |
+| `("admin_changed",)` | `AdminChanged { old_admin, new_admin }` | `transfer_admin` |
+
+`admin_changed` is the governance event to index for admin key rotation. Its
+data is a map with named `old_admin` and `new_admin` fields, emitted right
+after the legacy `("admin", "transfer")` event in the same transaction.
+Replaying `admin_changed` events in ledger order rebuilds the full admin
+history. A rejected `transfer_admin` (wrong signer) emits neither event.
 
 ---
 

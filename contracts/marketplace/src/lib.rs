@@ -128,6 +128,16 @@ pub struct ListingDetails {
     pub metadata: ListingMetadata,
 }
 
+/// Payload of the `admin_changed` governance event emitted by
+/// `transfer_admin`. Named fields so indexers can decode it as a map
+/// (`{ old_admin, new_admin }`) instead of relying on tuple position.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdminChanged {
+    pub old_admin: Address,
+    pub new_admin: Address,
+}
+
 #[contracttype]
 #[derive(Clone, Debug)]
 pub struct Reputation {
@@ -216,6 +226,10 @@ fn topic_admin() -> Symbol {
 fn topic_transfer() -> Symbol {
     symbol_short!("transfer")
 } // 8 chars
+/// 13 chars: longer than `symbol_short!` allows, so built at runtime.
+fn topic_admin_changed(env: &Env) -> Symbol {
+    Symbol::new(env, "admin_changed")
+}
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -598,15 +612,30 @@ impl MarketplaceContract {
 
     /// Transfers admin ownership to a new address.
     /// Only callable by the current admin.
-    /// Emits a `topics: ["admin", "transfer"]` event with `(old_admin, new_admin)`.
+    ///
+    /// Emits two events, in this order:
+    /// - `topics: ["admin", "transfer"]`, data `(old_admin, new_admin)`:
+    ///   the original tuple event, kept so existing listeners keep working.
+    /// - `topics: ["admin_changed"]`, data [`AdminChanged`]
+    ///   `{ old_admin, new_admin }`: the governance event indexers should
+    ///   use going forward.
     pub fn transfer_admin(env: Env, new_admin: Address) -> Result<(), ContractError> {
         let admin = get_admin(&env)?;
         admin.require_auth();
 
         env.storage().instance().set(&DataKey::Admin, &new_admin);
 
-        env.events()
-            .publish((topic_admin(), topic_transfer()), (admin, new_admin));
+        env.events().publish(
+            (topic_admin(), topic_transfer()),
+            (admin.clone(), new_admin.clone()),
+        );
+        env.events().publish(
+            (topic_admin_changed(&env),),
+            AdminChanged {
+                old_admin: admin,
+                new_admin,
+            },
+        );
         Ok(())
     }
 
@@ -1975,6 +2004,78 @@ mod test {
         // Verify new admin can perform admin-only operation (pause)
         client.pause();
         assert!(client.is_paused());
+    }
+
+    #[test]
+    fn test_transfer_admin_emits_admin_changed_event() {
+        use soroban_sdk::{testutils::Events, IntoVal, TryIntoVal, Val};
+
+        let (env, client, admin, _seller, _buyer, _token) = setup();
+        let new_admin = Address::generate(&env);
+        client.transfer_admin(&new_admin);
+
+        let events = env.events().all();
+        let (contract, topics, data) = events.last().unwrap();
+        assert_eq!(contract, client.address);
+        let expected_topics: soroban_sdk::Vec<Val> =
+            (Symbol::new(&env, "admin_changed"),).into_val(&env);
+        assert_eq!(topics, expected_topics);
+
+        let payload: AdminChanged = data.try_into_val(&env).unwrap();
+        assert_eq!(
+            payload,
+            AdminChanged {
+                old_admin: admin.clone(),
+                new_admin: new_admin.clone(),
+            }
+        );
+
+        // The legacy tuple event is still emitted, immediately before.
+        let (_, legacy_topics, legacy_data) = events.get(events.len() - 2).unwrap();
+        let expected_legacy: soroban_sdk::Vec<Val> =
+            (symbol_short!("admin"), symbol_short!("transfer")).into_val(&env);
+        assert_eq!(legacy_topics, expected_legacy);
+        let legacy: (Address, Address) = legacy_data.try_into_val(&env).unwrap();
+        assert_eq!(legacy, (admin, new_admin));
+    }
+
+    #[test]
+    fn test_admin_changed_event_tracks_each_rotation() {
+        use soroban_sdk::{testutils::Events, TryIntoVal};
+
+        let (env, client, _admin, _seller, _buyer, _token) = setup();
+        let second = Address::generate(&env);
+        let third = Address::generate(&env);
+
+        client.transfer_admin(&second);
+        client.transfer_admin(&third);
+
+        // Each rotation reports the admin it replaced, so an indexer can
+        // rebuild the full chain admin -> second -> third.
+        let (_, _, data) = env.events().all().last().unwrap();
+        let payload: AdminChanged = data.try_into_val(&env).unwrap();
+        assert_eq!(payload.old_admin, second);
+        assert_eq!(payload.new_admin, third);
+        assert_eq!(client.get_admin(), third);
+    }
+
+    #[test]
+    fn test_failed_transfer_admin_emits_no_event() {
+        use soroban_sdk::{testutils::Events, IntoVal, Val};
+
+        let (env, client, admin, _seller, _buyer, _token) = setup();
+        env.set_auths(&[]);
+        let result = client.try_transfer_admin(&Address::generate(&env));
+        assert!(result.is_err());
+
+        let admin_changed: soroban_sdk::Vec<Val> =
+            (Symbol::new(&env, "admin_changed"),).into_val(&env);
+        assert!(!env
+            .events()
+            .all()
+            .iter()
+            .any(|(_, topics, _)| topics == admin_changed));
+        assert_eq!(client.get_admin(), admin);
     }
 
     #[test]
