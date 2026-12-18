@@ -80,6 +80,25 @@ Install the WASM target:
 rustup target add wasm32v1-none
 ```
 
+Install the Stellar CLI:
+
+```bash
+cargo install --locked stellar-cli
+```
+
+### Quick start with `make`
+
+```bash
+cd contracts
+make build   # build the workspace
+make test    # run all unit tests
+```
+
+For a local Soroban sandbox (`make sandbox-up` / `sandbox-deploy` /
+`sandbox-smoke` / `sandbox-down`) see [`../tests/README.md`](../tests/README.md)
+and the [local network guide](https://developers.stellar.org/docs/tools/quickstart).
+The full walkthrough is in [docs/getting-started.md](../docs/getting-started.md#7-local-contract-development-soroban).
+
 ### Build
 
 ```bash

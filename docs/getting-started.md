@@ -174,6 +174,54 @@ stellar contract invoke \
 
 ---
 
+## 7. Local Contract Development (Soroban)
+
+The Soroban contracts live in `contracts/` (escrow + marketplace). To work on
+them locally:
+
+### Install the toolchain
+
+```bash
+# Rust + the Soroban WASM target
+rustup target add wasm32v1-none
+
+# Stellar CLI (build, deploy, invoke contracts)
+cargo install --locked stellar-cli
+stellar --version
+```
+
+### Build and test
+
+```bash
+cd contracts
+make build   # cargo build --release --workspace
+make wasm    # release WASM for wasm32v1-none
+make test    # every contract unit test (escrow + marketplace)
+
+# Single contract
+make test-escrow
+make test-marketplace
+```
+
+### Run against a local sandbox
+
+A local Stellar quickstart sandbox (Docker) is wired into the Makefile — see
+[`tests/README.md`](../tests/README.md) and [`tests/soroban/`](../tests/soroban/):
+
+```bash
+make sandbox-up       # start the local network and fund a deployer (< 60s)
+make sandbox-deploy   # build, deploy and initialise escrow + marketplace
+make sandbox-smoke    # check the deployed contracts are live
+make sandbox-down     # tear everything down
+```
+
+More detail: [contracts/readme.md](../contracts/readme.md) and the
+[Stellar CLI docs](https://developers.stellar.org/docs/tools/developer-tools/stellar-cli).
+For running a local network yourself, see the Stellar
+[quickstart / local network guide](https://developers.stellar.org/docs/tools/quickstart).
+
+---
+
 ## Available Server Scripts
 
 | Script | Command | Description |

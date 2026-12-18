@@ -202,8 +202,22 @@ platform account that seeds new wallets with a minimum balance.
 
 ## 5. Running Database Migrations
 
-After the server is deployed for the first time — and after every schema change —
-run migrations against the production database.
+Migrations run **automatically** on every Railway deploy. `railway.json`
+configures a pre-deploy command (also for the `blue` / `green` environments):
+
+```json
+"deploy": {
+  "preDeployCommand": ["pnpm --filter airflex-server db:migrate"],
+  "startCommand": "pnpm start"
+}
+```
+
+Railway runs it after the build and before the new deployment receives
+traffic. `server/src/db/migrate.ts` exits with code `1` on any error, so a
+failed migration fails the deploy and the previous deployment stays live.
+
+The manual commands below are still useful for local databases, for re-running
+a migration, or for `db:migrate:rollback`.
 
 ### From your local machine
 
