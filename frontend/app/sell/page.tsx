@@ -41,6 +41,13 @@ const EXPIRY_HOURS = [1, 6, 12, 24, 48, 72, 168] as const;
 /** Largest amount a single listing may ask for, in naira. */
 const MAX_LISTING_NAIRA = 1_000_000;
 
+/** Payment methods a seller may accept from buyers. */
+const PAYMENT_METHODS = [
+  { value: "bank_transfer", label: "Bank Transfer" },
+  { value: "mobile_money", label: "Mobile Money" },
+  { value: "cash", label: "Cash" },
+] as const;
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -49,6 +56,7 @@ interface FormFields {
   assetType: string;
   amount: string;
   expiresInHours: number;
+  paymentMethod: string;
 }
 
 /**
@@ -267,6 +275,7 @@ export default function SellPage() {
     assetType: "",
     amount: "",
     expiresInHours: 24,
+    paymentMethod: "bank_transfer",
   });
   const [errors, setErrors]             = useState<FieldErrors>({});
   const [serverError, setServerError]   = useState<ServerError | null>(null);
@@ -415,7 +424,7 @@ export default function SellPage() {
       });
       setFlushedCount(null);
       setQueuedNotice(notice);
-      setFields({ assetType: "", amount: "", expiresInHours: 24 });
+      setFields({ assetType: "", amount: "", expiresInHours: 24, paymentMethod: "bank_transfer" });
     }
 
     if (!window.navigator.onLine) {
@@ -437,6 +446,7 @@ export default function SellPage() {
           assetType: fields.assetType,
           amount,
           expiresInHours: fields.expiresInHours,
+          paymentMethod: fields.paymentMethod,
         }),
       });
 
@@ -666,6 +676,27 @@ export default function SellPage() {
               </label>
             ))}
           </div>
+        </Field>
+
+        {/* Payment method */}
+        <Field
+          id="paymentMethod"
+          label="Payment method"
+        >
+          <select
+            id="paymentMethod"
+            name="paymentMethod"
+            value={fields.paymentMethod}
+            onChange={handleChange}
+            disabled={loading || kycBlocked}
+            className={`${inputBase} ${inputNormal} appearance-none bg-[url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E")] bg-no-repeat bg-[right_1rem_center]`}
+          >
+            {PAYMENT_METHODS.map((method) => (
+              <option key={method.value} value={method.value}>
+                {method.label}
+              </option>
+            ))}
+          </select>
         </Field>
 
         <hr className="border-gray-100 dark:border-gray-700" />

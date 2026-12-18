@@ -4,22 +4,99 @@ title: Token Contract
 
 import { Callout } from "nextra/components";
 
-# Token Contract
+# Token Contract (SEP-41)
 
-<Callout type="warning">
-  This contract does not exist in `contracts/` yet — only the
-  [Escrow](/contract-reference/escrow) contract is currently implemented.
-  This page is a placeholder so the site structure matches the intended
-  contract set.
+<Callout type="info">
+  AirFlex settles trades using Stellar Asset Contract (SAC) / SEP-41 compliant
+  tokens (such as USDC) referenced by the `token: Address` field on `TradeOffer`
+  in the [Escrow contract reference](/contract-reference/escrow).
 </Callout>
 
-AirFlex currently settles trades using existing Stellar Asset Contract (SAC)
-tokens such as USDC — see the `token: Address` field on `TradeOffer` in the
-[Escrow contract reference](/contract-reference/escrow). A dedicated AirFlex
-token contract (e.g. for platform fees, staking, or governance) is not part
-of the codebase yet.
+## Functions
 
-Once `contracts/token/src/lib.rs` exists with `///`-documented `pub fn`
-items, running `npm run generate:contracts` in `apps/docs-site` will replace
-this file automatically with the generated reference — remove this
-hand-written placeholder at that point.
+### `transfer`
+
+Transfers `amount` tokens from `from` to `to`. Requires authorization from `from`.
+
+```rust
+pub fn transfer(env: Env, from: Address, to: Address, amount: i128)
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `from` | `Address` | Source account or contract address authorizing the transfer. |
+| `to` | `Address` | Destination account or contract address receiving the tokens. |
+| `amount` | `i128` | Non-negative amount of tokens (in stroops) to transfer. |
+
+**Returns:** `()` (unit) on success; panics / returns an error code on failure.
+
+---
+
+### `balance`
+
+Returns the current token balance of `id`.
+
+```rust
+pub fn balance(env: Env, id: Address) -> i128
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `id` | `Address` | Account or contract address to query. |
+
+**Returns:** `i128` — the token balance in stroops (`0` if the address has never held the token).
+
+---
+
+### `approve`
+
+Sets the allowance for `spender` to spend up to `amount` tokens on behalf of `from` until `expiration_ledger`. Requires authorization from `from`.
+
+```rust
+pub fn approve(
+    env: Env,
+    from: Address,
+    spender: Address,
+    amount: i128,
+    expiration_ledger: u32,
+)
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `from` | `Address` | Token owner granting the allowance. |
+| `spender` | `Address` | Address authorized to spend tokens via `transfer_from`. |
+| `amount` | `i128` | Maximum non-negative amount the spender is allowed to transfer. Setting `0` revokes the allowance. |
+| `expiration_ledger` | `u32` | Ledger sequence number at which the allowance expires. Must be greater than or equal to the current ledger when `amount > 0`. |
+
+**Returns:** `()` (unit) on success.
+
+---
+
+### `allowance`
+
+Returns the remaining allowance that `spender` can spend on behalf of `from`.
+
+```rust
+pub fn allowance(env: Env, from: Address, spender: Address) -> i128
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `from` | `Address` | Token owner address. |
+| `spender` | `Address` | Spender address to query. |
+
+**Returns:** `i128` — remaining allowance in stroops (`0` if no allowance exists or if the allowance has expired).
+
+---
+
+## Error Codes
+
+| Code | Name | Description |
+| --- | --- | --- |
+| `1` | `NegativeAmount` | `amount` passed to `transfer` or `approve` is negative (`< 0`). |
+| `2` | `InsufficientBalance` | `from` does not have enough tokens to cover `amount`. |
+| `3` | `InsufficientAllowance` | `spender` attempted to spend more than the approved allowance. |
+| `4` | `ExpiredAllowance` | `expiration_ledger` is less than the current ledger sequence number while `amount > 0`. |
+| `5` | `Unauthorized` | Required authorization from `from` or admin was missing or invalid. |
+| `6` | `Overflow` | Arithmetic overflow while updating token balances. |
