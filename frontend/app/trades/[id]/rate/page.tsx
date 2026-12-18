@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { getToken } from "../../../lib/auth";
 import { ApiError, apiFetch } from "../../../../lib/apiFetch";
@@ -48,6 +49,12 @@ export default function RateSellerPage() {
 
   return (
     <main className="mx-auto max-w-lg px-4 py-10">
+      <Link
+        href={`/trades/${tradeId}`}
+        className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100"
+      >
+        <span aria-hidden="true">←</span> Back to trade
+      </Link>
       <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Rate this seller</h1>
       <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
         Share feedback about your completed trade. Ratings help other buyers choose trusted sellers.

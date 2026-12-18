@@ -83,7 +83,8 @@
     "loading": "Ana ɗauka",
     "loadFailed": "An kasa ɗaukar jaka.",
     "networkError": "Kuskuren hanyar sadarwa. Duba haɗinka.",
-    "refreshFailed": "An kasa sake ɗaukar adadin kuɗi"
+    "refreshFailed": "An kasa sake ɗaukar adadin kuɗi",
+    "noTransactionsYet": "Babu ma'amaloli tukuna"
   },
   "Withdraw": {
     "title": "Cire Kuɗi",
@@ -126,11 +127,11 @@
     "github": "GitHub"
   },
   "Offline": {
-    "title": "Ba ka kan intanet",
-    "message": "{siteName} na bukatar haɗin intanet don loda wannan shafin. Duba hanyar sadarwarka sannan a sake gwadawa — tallace-tallacenka da walat ɗinka suna lafiya.",
+    "heading": "Ba ka kan intanet",
+    "body": "AirFlex na bukatar intanet don loda wannan shafin. Duba hanyar sadarwarka sannan ka sake gwadawa — ciniki da walet dinka suna lafiya.",
     "retry": "Sake gwadawa",
-    "reconnectingTitle": "Ana sake haɗawa…",
-    "reconnectingMessage": "An dawo da haɗin yanar gizo. Ana mayar da kai…"
+    "reconnectingHeading": "Ana sake haɗawa…",
+    "reconnectingBody": "An dawo da hanyar sadarwa. Ana mayar da kai…"
   },
   "Trade": {
     "loading": "Ana ɗauka…",
@@ -252,12 +253,5 @@
       "sendNow": "Aika yanzu",
       "discard": "Watsar"
     }
-  },
-  "Offline": {
-    "heading": "Ba ka kan intanet",
-    "body": "AirFlex na bukatar intanet don loda wannan shafin. Duba hanyar sadarwarka sannan ka sake gwadawa — ciniki da walet dinka suna lafiya.",
-    "retry": "Sake gwadawa",
-    "reconnectingHeading": "Ana sake haɗawa…",
-    "reconnectingBody": "An dawo da hanyar sadarwa. Ana mayar da kai…"
   }
 }
