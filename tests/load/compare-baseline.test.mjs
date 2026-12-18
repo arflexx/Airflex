@@ -156,3 +156,58 @@ test("runComparison reads k6 export files and performs full evaluation", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("readMetrics parses `k6 run --summary-export` output", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "load-test-export-"));
+  try {
+    const file = path.join(tmpDir, "marketplace-summary.json");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        metrics: {
+          http_req_duration: { avg: 90, "p(95)": 181.26 },
+          http_req_failed: { passes: 2, fails: 998, value: 0.002 },
+          http_reqs: { count: 6000, rate: 99.9 },
+        },
+      })
+    );
+    const m = readMetrics(file);
+    assert.equal(m.p95Ms, 181.3);
+    assert.equal(m.errorRate, 0.002);
+    assert.equal(m.rps, 99.9);
+
+    // 181.3 vs 150 baseline = +20.9% -> regression
+    const comparison = runComparison({ outDir: tmpDir, scripts: ["marketplace"] });
+    assert.equal(comparison.hasFailures, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("CLI exits non-zero on p95 regression and with --require-results when nothing ran", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const script = new URL("./compare-baseline.mjs", import.meta.url).pathname;
+
+  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "load-test-empty-"));
+  const regressDir = fs.mkdtempSync(path.join(os.tmpdir(), "load-test-regress-"));
+  try {
+    const empty = spawnSync(process.execPath, [script, "--require-results"], {
+      env: { ...process.env, LOAD_TEST_OUTPUT_DIR: emptyDir },
+      encoding: "utf8",
+    });
+    assert.notEqual(empty.status, 0);
+
+    fs.writeFileSync(
+      path.join(regressDir, "marketplace-summary.json"),
+      JSON.stringify({ metrics: { http_req_duration: { "p(95)": 300 } } })
+    );
+    const regress = spawnSync(process.execPath, [script, "--require-results"], {
+      env: { ...process.env, LOAD_TEST_OUTPUT_DIR: regressDir },
+      encoding: "utf8",
+    });
+    assert.equal(regress.status, 1);
+  } finally {
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+    fs.rmSync(regressDir, { recursive: true, force: true });
+  }
+});

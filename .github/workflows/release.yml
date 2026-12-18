@@ -26,6 +26,8 @@ name: Release
 #
 # Required repository secret:
 #   RAILWAY_TOKEN             Railway API token (authenticates the Railway CLI)
+# Optional (release failure alerts, falls back to the #ops backup webhook):
+#   SLACK_RELEASE_WEBHOOK_URL / SLACK_BACKUP_WEBHOOK_URL
 on:
   push:
     tags:
@@ -252,6 +254,55 @@ jobs:
           gh variable set RAILWAY_ACTIVE_COLOR --body "$TARGET"
           echo "Promotion complete. Production now served by $TARGET."
 
+      # ── Post-deploy smoke test (#880) ───────────────────────────────────
+      # After cut-over, hit the production domain's health endpoint. Any
+      # non-200 after the retry window fails the release (and blocks the
+      # GitHub Release, which needs this job).
+      - name: Post-deploy smoke test (production /health)
+        run: |
+          URL="https://${{ vars.RAILWAY_PRODUCTION_DOMAIN }}/health"
+          echo "Smoke testing $URL ..."
+          DEADLINE=$(( $(date +%s) + 120 ))
+          STATUS="000"
+          while [[ $(date +%s) -lt $DEADLINE ]]; do
+            STATUS="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$URL" || echo 000)"
+            echo "  -> HTTP $STATUS"
+            if [[ "$STATUS" == "200" ]]; then break; fi
+            sleep 5
+          done
+          echo "SMOKE_STATUS=$STATUS" >> "$GITHUB_ENV"
+          if [[ "$STATUS" != "200" ]]; then
+            echo "::error::Post-deploy smoke test failed: $URL returned HTTP $STATUS"
+            exit 1
+          fi
+          echo "Smoke test PASSED."
+
+      # Alert on any deploy failure (including the smoke test) through the
+      # existing #ops Slack webhook used by the DB backup workflow.
+      - name: Notify Slack (release failure)
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_RELEASE_WEBHOOK_URL || secrets.SLACK_BACKUP_WEBHOOK_URL }}
+        run: |
+          if [[ -z "${SLACK_WEBHOOK_URL}" ]]; then
+            echo "::warning::No Slack webhook configured; skipping alert."
+            exit 0
+          fi
+          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          curl -fsSL -X POST "${SLACK_WEBHOOK_URL}" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"text\": \":x: *AirFlex Release ${{ github.ref_name }} — FAILED*\",
+              \"attachments\": [{
+                \"color\": \"danger\",
+                \"fields\": [
+                  {\"title\": \"Slot\",         \"value\": \"${{ steps.select.outputs.target_color }}\", \"short\": true},
+                  {\"title\": \"Smoke status\", \"value\": \"${SMOKE_STATUS:-n/a}\",                    \"short\": true},
+                  {\"title\": \"Run URL\",      \"value\": \"${RUN_URL}\",                               \"short\": false}
+                ]
+              }]
+            }"
+
   # -------------------------------------------------------------------------
   # 3. Manual rollback (Railway) — Issue #516
   # -------------------------------------------------------------------------
@@ -329,7 +380,8 @@ jobs:
   github-release:
     name: GitHub Release
     runs-on: ubuntu-latest
-    needs: build
+    # Only mark the release complete once the deploy and its smoke test passed.
+    needs: [build, deploy]
     if: ${{ github.event_name == 'push' }}
     permissions:
       contents: write   # required to create releases and upload assets

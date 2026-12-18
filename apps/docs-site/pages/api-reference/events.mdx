@@ -15,11 +15,48 @@ import { Callout } from "nextra/components";
 
 Real-time trade status updates via Server-Sent Events.
 
-## `GET /api/events` 🔒
+## `GET /api/events` / `GET /events` 🔒
 
 **Subscribe to trade events (SSE)**
 
-Persistent Server-Sent Events stream for the authenticated user. Emits `connected`, `trade_completed`, `trade_disputed`, and `admin_alert` events. The connection stays open indefinitely; browsers reconnect automatically via `EventSource`.
+Persistent Server-Sent Events stream for the authenticated user (also accessible via `/events` and `/api/v1/events`). Emits `connected`, `trade_completed`, `trade_disputed`, and `admin_alert` events. The connection stays open indefinitely; browsers reconnect automatically via `EventSource`.
+
+### Event Types & Example Payloads
+
+| Event | Description |
+| --- | --- |
+| `connected` | Sent immediately when the SSE stream is established for the authenticated user. |
+| `trade_completed` | Emitted when a trade involving the user is completed and funds are released from escrow. |
+| `trade_disputed` | Emitted when a dispute is opened on a trade involving the user. |
+| `admin_alert` | Emitted for administrative notifications relevant to the user. |
+
+#### `connected`
+
+```text
+event: connected
+data: {"userId":"8b7c6d5e-4f3a-4b2c-9d1e-0f1e2d3c4b5a"}
+```
+
+#### `trade_completed`
+
+```text
+event: trade_completed
+data: {"tradeId":"trd_01J9X2K3M4","status":"Completed","amount":5000,"assetType":"MTN_AIRTIME","completedAt":"2026-10-01T12:00:00.000Z"}
+```
+
+#### `trade_disputed`
+
+```text
+event: trade_disputed
+data: {"tradeId":"trd_01J9X2K3M4","status":"Disputed","reason":"Airtime not received","disputedAt":"2026-10-01T12:05:00.000Z"}
+```
+
+#### `admin_alert`
+
+```text
+event: admin_alert
+data: {"level":"info","message":"Dispute #trd_01J9X2K3M4 has been resolved by support.","timestamp":"2026-10-01T12:30:00.000Z"}
+```
 
 **Responses**
 

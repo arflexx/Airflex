@@ -59,6 +59,9 @@ pub enum DataKey {
     FundedAt(u64, u64),
 }
 
+/// Most trade ids kept, and returned, per buyer by `get_escrow_by_buyer`.
+pub const MAX_ESCROWS_PER_BUYER: u32 = 50;
+
 pub const EMERGENCY_TIMELOCK_SECS: u64 = 72 * 60 * 60; // 72 hours = 259,200 seconds
 pub const DISPUTE_WINDOW_SECS: u64 = 24 * 60 * 60; // 24 hours = 86,400 seconds
 /// Default per-listing cap written at `initialize` (issue #636). It is
@@ -308,6 +311,27 @@ const PAUSE_COOLDOWN_SECONDS: u64 = 300;
 /// has already been released or refunded no longer holds a place, so a buyer
 /// whose delivery completed (or whose funds were returned) can still buy into
 /// a listing that is only partially filled.
+/// Adds `trade_id` to `buyer`'s index (issue #860) unless it is already
+/// there, dropping the oldest id once the index holds
+/// [`MAX_ESCROWS_PER_BUYER`].
+fn record_buyer_trade(env: &Env, buyer: &Address, trade_id: u64) {
+    let key = DataKey::BuyerTrades(buyer.clone());
+    let mut ids: Vec<u64> = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or_else(|| Vec::new(env));
+    if ids.contains(trade_id) {
+        return;
+    }
+    if ids.len() >= MAX_ESCROWS_PER_BUYER {
+        ids.pop_front();
+    }
+    ids.push_back(trade_id);
+    env.storage().persistent().set(&key, &ids);
+    env.storage().persistent().extend_ttl(&key, 17_280, 17_280 * 30);
+}
+
 fn require_no_active_fill(env: &Env, trade_id: u64, buyer: &Address) -> Result<(), ContractError> {
     let fill_count: u64 = env
         .storage()
@@ -766,6 +790,8 @@ impl EscrowContract {
             17_280,
             17_280 * 30,
         );
+
+        record_buyer_trade(&env, &buyer, trade_id);
 
         env.events().publish((topic_locked(),), (trade_id, buyer));
         Ok(())
@@ -3350,6 +3376,71 @@ mod test {
         let stranger = Address::generate(&env);
         let result = client.try_release_by_timelock(&stranger, &trade_id, &1);
         assert_eq!(result, Err(Ok(ContractError::Unauthorized)));
+    }
+
+    // get_escrow_by_buyer (issue #860)
+
+    fn listing(
+        env: &Env,
+        client: &EscrowContractClient,
+        seller: &Address,
+        token: &Address,
+    ) -> u64 {
+        client.create_listing(
+            seller,
+            token,
+            &500_0000000i128,
+            &symbol_short!("AIRTIME"),
+            &(env.ledger().timestamp() + 86_400),
+        )
+    }
+
+    #[test]
+    fn test_get_escrow_by_buyer_empty() {
+        let (env, client, _admin, seller, buyer, token) = setup();
+        listing(&env, &client, &seller, &token);
+        assert_eq!(client.get_escrow_by_buyer(&buyer).len(), 0);
+    }
+
+    #[test]
+    fn test_get_escrow_by_buyer_single_and_multiple() {
+        let (env, client, _admin, seller, buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        let first = listing(&env, &client, &seller, &token);
+        let unrelated = listing(&env, &client, &seller, &token);
+        let second = listing(&env, &client, &seller, &token);
+
+        client.deposit_to_escrow(&buyer, &first, &100_0000000i128);
+        assert_eq!(client.get_escrow_by_buyer(&buyer), vec![&env, first]);
+
+        client.deposit_to_escrow(&buyer, &second, &100_0000000i128);
+        assert_eq!(client.get_escrow_by_buyer(&buyer), vec![&env, first, second]);
+        assert!(!client.get_escrow_by_buyer(&buyer).contains(unrelated));
+
+        // Another buyer's deposits don't show up in this buyer's index.
+        let other = Address::generate(&env);
+        StellarAssetClient::new(&env, &token).mint(&other, &100_0000000i128);
+        client.deposit_to_escrow(&other, &first, &100_0000000i128);
+        assert_eq!(client.get_escrow_by_buyer(&buyer), vec![&env, first, second]);
+        assert_eq!(client.get_escrow_by_buyer(&other), vec![&env, first]);
+    }
+
+    #[test]
+    fn test_get_escrow_by_buyer_returns_at_most_50() {
+        let (env, client, _admin, seller, buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        let mut ids = alloc::vec::Vec::new();
+        for _ in 0..(MAX_ESCROWS_PER_BUYER + 1) {
+            let id = listing(&env, &client, &seller, &token);
+            client.deposit_to_escrow(&buyer, &id, &arithmetic::MIN_DEPOSIT_AMOUNT);
+            ids.push(id);
+        }
+
+        let result = client.get_escrow_by_buyer(&buyer);
+        assert_eq!(result.len(), MAX_ESCROWS_PER_BUYER);
+        // The oldest id is dropped; the newest is kept.
+        assert!(!result.contains(ids[0]));
+        assert_eq!(result.last(), Some(ids[ids.len() - 1]));
     }
 }
 

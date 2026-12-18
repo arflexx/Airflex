@@ -1,0 +1,114 @@
+# Trade Lifecycle
+
+This page follows a single AirFlex trade from listing creation to completion. It covers every `TradeStatus` in the Escrow contract (`contracts/escrow`), the call that moves a trade between states, and who may make that call.
+
+For disputes in depth see [Escrow Dispute Flow](/escrow-dispute-flow). For buyer and seller verification before trading, see [KYC Onboarding](/kyc-onboarding).
+
+---
+
+## States
+
+| State | Meaning | Terminal? |
+| :--- | :--- | :---: |
+| `Open` | The seller created a listing. No buyer has deposited yet. | No |
+| `PartiallyFilled` | At least one buyer deposited, but capacity remains (multi-fill listings). | No |
+| `Locked` | Fully funded. No more deposits. Delivery is in progress. | No |
+| `Disputed` | A party flagged a dispute. Funds are frozen until the admin decides. | No |
+| `Completed` | Every fill was released to the seller (or refunded after a partial release). | Yes |
+| `Cancelled` | The trade was cancelled and escrowed funds returned to buyers, or an unfilled listing expired. | Yes |
+
+Each buyer deposit creates a **sub-escrow fill** (`fill_id`). Releases and refunds act on individual fills. The trade moves to a terminal state once every fill is settled.
+
+---
+
+## State machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> Open : create_listing (seller)
+    Open --> PartiallyFilled : deposit_to_escrow (capacity remains)
+    Open --> Locked : deposit_to_escrow (fully funded)
+    PartiallyFilled --> PartiallyFilled : deposit_to_escrow
+    PartiallyFilled --> Locked : deposit_to_escrow (fully funded)
+    Open --> Cancelled : close_expired_listing (after expiry, anyone)
+
+    Locked --> Completed : release_payment (admin) / release_by_timelock
+    PartiallyFilled --> Completed : release_payment / release_by_timelock (all fills settled)
+    Locked --> Cancelled : cancel_and_refund
+    PartiallyFilled --> Cancelled : cancel_and_refund
+
+    Locked --> Disputed : flag_dispute (buyer or seller)
+    Disputed --> Completed : resolve_dispute(Release) (admin)
+    Disputed --> Cancelled : resolve_dispute(Refund) (admin)
+    Disputed --> Cancelled : cancel_and_refund (admin)
+
+    Completed --> [*]
+    Cancelled --> [*]
+```
+
+---
+
+## Transitions step by step
+
+### 1. Listing creation: `create_listing` → `Open`
+
+The seller lists airtime or data with an amount, an allowed token, a category and an expiry. The contract checks the token allow-list, the category and the configured `max_amount`. The new trade starts in `Open`.
+
+### 2. Funding: `deposit_to_escrow` → `PartiallyFilled` / `Locked`
+
+A buyer deposits `fill_amount` tokens, which move from the buyer to the contract.
+
+- If capacity remains, the trade becomes `PartiallyFilled`.
+- When the listing is fully funded, it becomes `Locked` and no more deposits are accepted.
+- Each buyer may hold only one active fill per trade. A second deposit returns `DuplicateFill`.
+
+### 3. Delivery and release
+
+Once the seller delivers the airtime or data:
+
+- **`release_payment(trade_id, fill_id)`** — the platform admin key confirms delivery off-chain and releases that fill to the seller.
+- **`release_by_timelock(caller, trade_id, fill_id)`** — the seller (or the admin) can release a fill without admin confirmation after the dispute window closes (`get_dispute_window_close_at`), provided the trade is not `Disputed`.
+
+When every fill is settled, the trade becomes **`Completed`** and a `completed` event is emitted.
+
+### 4. Cancellation and refunds: `cancel_and_refund` → `Cancelled`
+
+Valid from `Locked`, `PartiallyFilled` or `Disputed`. Still-escrowed fills go back to their buyers.
+
+- The **admin** may cancel at any time.
+- A **buyer** may reclaim their own fill only after the trade's `expires_at` timelock. Before that, the call returns `TimelockNotExpired`.
+
+### 5. Expiry of unfilled listings: `close_expired_listing` → `Cancelled`
+
+If no buyer ever deposited (`Open`) and the listing has expired, anyone can close it so its storage can be reclaimed.
+
+### 6. Disputes: `flag_dispute` → `Disputed` → `resolve_dispute`
+
+From `Locked`, either party can call `flag_dispute`. Funds freeze and only the admin can move them:
+
+- `resolve_dispute(Release)` → `Completed` (the seller wins)
+- `resolve_dispute(Refund)` → `Cancelled` (the buyer wins)
+
+Repeat flags on the same trade are rate-limited by `dispute_cooldown_seconds` (default 1 hour). See [Escrow Dispute Flow](/escrow-dispute-flow) for evidence handling and edge cases.
+
+---
+
+## Emergency handling
+
+While the contract is **paused**, state-changing calls fail. After a 72-hour timelock since the pause, the admin can call `emergency_withdraw` to recover trapped funds. This is outside the normal lifecycle and emits a high-severity `emergency_withdrawal` event.
+
+---
+
+## Platform (API) status mapping
+
+The API server keeps its own simplified status for UI and reporting (`packages/shared` `TradeStatus`):
+
+| API status | Contract state(s) |
+| :--- | :--- |
+| `pending` | Listing being created / awaiting on-chain confirmation |
+| `active` | `Open`, `PartiallyFilled`, `Locked`, `Disputed` |
+| `completed` | `Completed` |
+| `cancelled` | `Cancelled` (cancelled or refunded) |
+| `expired` | `Cancelled` via `close_expired_listing` |
+
+The contract state is the source of truth. If they ever disagree, re-read the trade with `get_trade(trade_id)`.

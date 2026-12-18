@@ -1,6 +1,7 @@
 "use client";
 
 import { memo } from "react";
+import { useTranslations } from "next-intl";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Badge";
 import { Card, CardHeader, CardTitle, CardContent } from "../../components/ui/Card";
@@ -109,6 +110,7 @@ function TransactionHistory({
   totalPages,
   onPageChange,
 }: TransactionHistoryProps) {
+  const t = useTranslations("Wallet");
   // Range shown on this page. Derived from the server's total rather than the
   // rows in hand, so the last page reads "41–47 of 47" and not "41–50".
   const rangeStart = totalTrades === 0 ? 0 : (page - 1) * pageSize + 1;
@@ -128,7 +130,7 @@ function TransactionHistory({
           </div>
         ) : transactions.length === 0 ? (
           <div className="px-6 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
-            No transactions found on this account yet.
+            {t("noTransactionsYet")}
           </div>
         ) : (
           <div className="overflow-x-auto">
