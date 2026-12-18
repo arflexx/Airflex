@@ -21,8 +21,21 @@ GitHub Security Advisories are preferred: the report, discussion and eventual
 fix stay in one private thread, and the advisory becomes the public record once
 disclosure is permitted.
 
-Encrypt sensitive reports with our PGP key (available on request via the email
-above) if they contain credentials, exploit code, or private user data.
+### PGP Encryption
+
+Encrypt sensitive reports (such as credentials, exploit code, or private user
+data) using our PGP public key before emailing `security@airflex.io`:
+
+- **Security Contact Email:** `security@airflex.io`
+- **PGP Keyserver:** [keys.openpgp.org (`security@airflex.io`)](https://keys.openpgp.org/search?q=security%40airflex.io)
+- **Key Lookup (CLI):**
+  ```bash
+  gpg --keyserver hkps://keys.openpgp.org --search-keys security@airflex.io
+  ```
+- **Disclosure Timeline Expectations:** 48-hour acknowledgement, 5-business-day
+  triage, and a 90-day coordinated fix & disclosure window (see
+  [Response SLAs](#response-slas) and
+  [Coordinated Disclosure](#coordinated-disclosure) below).
 
 ---
 
