@@ -29,3 +29,21 @@ verification (see [`POST /api/trades/:id/confirm-delivery`](/api-reference/trade
 Go straight to the **Contract Client** only if you're building tooling that
 needs to read on-chain state directly (indexers, block explorers, alternate
 front-ends) or you're contributing to the escrow contract itself.
+
+## Quick Start
+
+Initialise a Soroban `ContractClient` against the AirFlex testnet escrow
+contract and fetch a listing:
+
+```ts
+import { ContractClient, Networks } from "@stellar/stellar-sdk/contract";
+
+const client = await ContractClient.from({
+  contractId: "CCBJ235OCBFZXBFSUUUT4PMG7RRCAXZXMUEB2L7CTTQ5NRSNO4P2SLNP",
+  networkPassphrase: Networks.TESTNET,
+  rpcUrl: "https://soroban-testnet.stellar.org",
+});
+
+const { result: listing } = await client.get_trade({ trade_id: 1n });
+console.log(listing);
+```

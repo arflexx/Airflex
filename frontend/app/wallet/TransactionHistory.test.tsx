@@ -3,6 +3,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import TransactionHistory, { type WalletTransaction } from "./TransactionHistory";
 import { ModalSkeleton, TransactionHistorySkeleton } from "./WalletSkeletons";
 
+jest.mock("next-intl", () => jest.requireActual("../../i18n/testing").nextIntlMock);
+
 /**
  * TransactionHistory was split out of the wallet page so it can load as its
  * own chunk (Issue #544). These tests pin the behaviour it carried over.
@@ -61,7 +63,7 @@ describe("TransactionHistory", () => {
   it("shows the empty state when there are no transactions", () => {
     renderHistory({ transactions: [], totalTrades: 0 });
 
-    expect(screen.getByText("No transactions found on this account yet.")).toBeInTheDocument();
+    expect(screen.getByText("No transactions yet")).toBeInTheDocument();
     expect(screen.queryByTestId("trades-range")).not.toBeInTheDocument();
   });
 

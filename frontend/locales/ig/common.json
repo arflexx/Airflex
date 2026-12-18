@@ -83,7 +83,8 @@
     "loading": "Na-ebu",
     "loadFailed": "Enweghị ike ibute obere akpa.",
     "networkError": "Mperi netwọk. Nyochaa njikọ gị.",
-    "refreshFailed": "Enweghị ike ịtụgharị nkwụnye ego"
+    "refreshFailed": "Enweghị ike ịtụgharị nkwụnye ego",
+    "noTransactionsYet": "Enwebeghị azụmahịa ọ bụla"
   },
   "Withdraw": {
     "title": "Wepụ Ego",
@@ -126,11 +127,11 @@
     "github": "GitHub"
   },
   "Offline": {
-    "title": "Ị nọghị n'ịntanetị",
-    "message": "{siteName} chọrọ njikọ ịntanetị iji boo ibe a. Lelee netwọkụ gị ma nwaa ọzọ — azụmahịa gị na obere ego gị dị mma.",
+    "heading": "Ị nọghị n'ịntanetị",
+    "body": "AirFlex chọrọ njikọ ịntanetị iji budata ibe a. Lelee netwọk gị ma nwaa ọzọ — azụmahịa gị na obere ego gị dị mma.",
     "retry": "Nwaa ọzọ",
-    "reconnectingTitle": "Na-ejikọ ọzọ…",
-    "reconnectingMessage": "Enwetaghachiri njikọ ịntanetị. Na-akpọghachi gị…"
+    "reconnectingHeading": "Na-ejikọghachi…",
+    "reconnectingBody": "Emegharịla njikọ netwọk. Na-akpọghachi gị…"
   },
   "Trade": {
     "loading": "Na-ebu…",
@@ -252,12 +253,5 @@
       "sendNow": "Ziga ugbu a",
       "discard": "Wepụ"
     }
-  },
-  "Offline": {
-    "heading": "Ị nọghị n'ịntanetị",
-    "body": "AirFlex chọrọ njikọ ịntanetị iji budata ibe a. Lelee netwọk gị ma nwaa ọzọ — azụmahịa gị na obere ego gị dị mma.",
-    "retry": "Nwaa ọzọ",
-    "reconnectingHeading": "Na-ejikọghachi…",
-    "reconnectingBody": "Emegharịla njikọ netwọk. Na-akpọghachi gị…"
   }
 }
