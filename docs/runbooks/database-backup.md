@@ -16,7 +16,7 @@
 4. [Trigger a manual backup](#4-trigger-a-manual-backup)
 5. [List available backups](#5-list-available-backups)
 6. [Restore from a specific backup](#6-restore-from-a-specific-backup)
-7. [Monthly restore test procedure](#7-monthly-restore-test-procedure)
+7. [Automated restore verification](#7-automated-restore-verification) / [Monthly restore test procedure](#7a-monthly-restore-test-procedure)
 8. [Troubleshooting](#8-troubleshooting)
 
 ---
@@ -39,6 +39,9 @@ GitHub Actions (02:00 UTC daily)
   aws s3 cp → s3://<bucket>/backups/YYYY/MM/DD/<filename>.sql.gz.enc
         │
         ▼
+  Restore verification (latest backup → temporary Postgres → users count ≥ 1)
+        │
+        ▼
   Slack notification (#ops)
 ```
 
@@ -59,7 +62,7 @@ These must be set in **GitHub → Repository → Settings → Secrets → Action
 | `BACKUP_S3_BUCKET` | S3 bucket name, e.g. `airflex-backups` |
 | `BACKUP_S3_ENDPOINT` | S3 endpoint URL, e.g. `https://s3.amazonaws.com` |
 | `BACKUP_S3_REGION` | AWS region, e.g. `us-east-1` |
-| `AWS_ACCESS_KEY_ID` | IAM key with `s3:PutObject` and `s3:GetObject` on the bucket |
+| `AWS_ACCESS_KEY_ID` | IAM key with `s3:PutObject`, `s3:GetObject` and `s3:ListBucket` on the bucket (list/get are used by restore verification) |
 | `AWS_SECRET_ACCESS_KEY` | Corresponding IAM secret |
 | `BACKUP_ENCRYPTION_KEY` | AES-256 passphrase (minimum 32 characters, store in a password manager) |
 | `SLACK_BACKUP_WEBHOOK_URL` | Slack incoming webhook URL for `#ops` |
@@ -234,7 +237,26 @@ rm -f "${ENCRYPTED_FILE}" "${COMPRESSED_FILE}" "${SQL_FILE}"
 
 ---
 
-## 7. Monthly restore test procedure
+## 7. Automated restore verification
+
+Every backup run also proves the backup restores (job step **Verify backup restores**):
+
+1. Lists `s3://<bucket>/backups/` and picks the most recent `*.sql.gz.enc` object.
+2. Downloads, decrypts (`BACKUP_ENCRYPTION_KEY`) and decompresses it.
+3. Restores it into a temporary database `restore_verify_<run_id>` on a throwaway
+   `postgres:16` service container (never production), with `ON_ERROR_STOP=1`.
+4. Runs `SELECT count(*) FROM users;` and fails the job if the count is below 1.
+5. **Tear down verification database** always runs afterwards (`dropdb --if-exists`)
+   and removes the downloaded/decrypted files. The container itself is destroyed
+   when the job ends.
+
+A failure here fails the workflow, which sends the usual `#ops` failure alert.
+The verified key and the restored `users` count appear in the job summary.
+
+The monthly manual test below is still required: it exercises the human
+procedure and checks more than the `users` table.
+
+## 7a. Monthly restore test procedure
 
 A restore test must be performed on or before the **first Monday of each month**.
 The goal is to confirm that backups are valid and the restore procedure works end-to-end.
