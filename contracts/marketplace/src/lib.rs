@@ -20,6 +20,10 @@ use arithmetic::ExpiryCheck;
 pub enum DataKey {
     Admin,
     ListingCounter,
+    /// Lifetime count of executed trades — listings whose escrow funds a
+    /// buyer locked — incremented in `lock_funds` and returned by
+    /// `get_trade_count` (issue #855).
+    TradeCounter,
     /// Hot storage (issue #641): fields read on every lookup — price,
     /// quantity, seller, status, buyer, expiry — kept in their own compact
     /// ledger entry so routine reads/writes don't also carry the rarely-read
@@ -289,6 +293,23 @@ fn update_reputation(env: &Env, seller: &Address, volume: i128, disputed: bool) 
     );
 }
 
+/// Increments the lifetime count of executed trades (issue #855).
+///
+/// `lock_funds` is the only place a listing transitions `Active → Sold`, so
+/// every purchase entry point (`deposit_to_escrow`, `purchase_with_auth`,
+/// `accept_offer`) and only those entry points bump this counter. Settlement
+/// (`release_payment`, `cancel_and_refund`, `resolve_dispute`) never touches
+/// it, so a trade counts exactly once however it ends.
+fn increment_trade_count(env: &Env) {
+    let next: u64 = env
+        .storage()
+        .instance()
+        .get(&DataKey::TradeCounter)
+        .unwrap_or(0u64)
+        + 1;
+    env.storage().instance().set(&DataKey::TradeCounter, &next);
+}
+
 fn get_seller_active_listing_count(env: &Env, seller: &Address) -> u32 {
     env.storage()
         .persistent()
@@ -450,6 +471,7 @@ fn lock_funds(env: &Env, buyer: &Address, mut listing: Listing) -> Result<(), Co
         .set(&DataKey::Listing(listing.id), &listing);
 
     decrement_active_listing_count(env, &listing.seller);
+    increment_trade_count(env);
 
     env.events()
         .publish((topic_sold(),), (listing.id, buyer.clone(), listing.price));
@@ -525,6 +547,9 @@ impl MarketplaceContract {
         env.storage()
             .instance()
             .set(&DataKey::ListingCounter, &0u64);
+        env.storage()
+            .instance()
+            .set(&DataKey::TradeCounter, &0u64);
         env.storage()
             .instance()
             .set(&DataKey::AllowedTokens, &Vec::<Address>::new(&env));
@@ -1170,6 +1195,20 @@ impl MarketplaceContract {
             .unwrap_or(0u64)
     }
 
+    /// Returns the total number of executed trades — listings whose escrow
+    /// funds a buyer locked via `deposit_to_escrow`, `purchase_with_auth` or
+    /// `accept_offer` (issue #855). Each listing counts exactly once,
+    /// regardless of how it is later settled (`release_payment`,
+    /// `cancel_and_refund`, `resolve_dispute`). Unpurchased, cancelled and
+    /// expired listings are not counted; use `listing_count` for the total
+    /// number of listings ever created.
+    pub fn get_trade_count(env: Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&DataKey::TradeCounter)
+            .unwrap_or(0u64)
+    }
+
     /// Returns the admin address.
     pub fn get_admin(env: Env) -> Result<Address, ContractError> {
         env.storage()
@@ -1423,6 +1462,98 @@ mod test {
     }
 
     // -----------------------------------------------------------------------
+    // get_trade_count (issue #855)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_get_trade_count_starts_at_zero() {
+        let (_env, client, _admin, _seller, _buyer, _token) = setup();
+        assert_eq!(client.get_trade_count(), 0);
+    }
+
+    #[test]
+    fn test_get_trade_count_counts_each_purchase_once() {
+        let (env, client, _admin, seller, buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+
+        let listing_id = client.create_listing(
+            &seller,
+            &token,
+            &500_0000000i128,
+            &AssetCategory::Airtime,
+            &symbol_short!("MTN"),
+            &1000i128,
+            &(1_000_000 + 86_400),
+        );
+        assert_eq!(client.get_trade_count(), 0);
+
+        client.deposit_to_escrow(&buyer, &listing_id);
+        assert_eq!(client.get_trade_count(), 1);
+
+        // Settling the trade must not count it a second time.
+        client.release_payment(&listing_id);
+        assert_eq!(client.get_trade_count(), 1);
+    }
+
+    #[test]
+    fn test_get_trade_count_covers_all_purchase_entry_points() {
+        let (env, client, _admin, seller, buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+
+        let make_listing = |client: &MarketplaceContractClient<'_>| {
+            client.create_listing(
+                &seller,
+                &token,
+                &500_0000000i128,
+                &AssetCategory::Data,
+                &symbol_short!("GLO"),
+                &100i128,
+                &(1_000_000 + 86_400),
+            )
+        };
+        let a = make_listing(&client);
+        let b = make_listing(&client);
+        let c = make_listing(&client);
+        assert_eq!(client.get_trade_count(), 0);
+
+        client.deposit_to_escrow(&buyer, &a);
+        client.accept_offer(&buyer, &b);
+        client.purchase_with_auth(&buyer, &c, &1u64);
+
+        assert_eq!(client.get_trade_count(), 3);
+    }
+
+    #[test]
+    fn test_get_trade_count_ignores_unsold_listings() {
+        let (env, client, _admin, seller, _buyer, token) = setup();
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+
+        let _active_id = client.create_listing(
+            &seller,
+            &token,
+            &500_0000000i128,
+            &AssetCategory::Airtime,
+            &symbol_short!("MTN"),
+            &1000i128,
+            &(1_000_000 + 86_400),
+        );
+        let cancelled_id = client.create_listing(
+            &seller,
+            &token,
+            &500_0000000i128,
+            &AssetCategory::Data,
+            &symbol_short!("AIRTEL"),
+            &500i128,
+            &(1_000_000 + 86_400),
+        );
+
+        // Creating and cancelling listings never executes a trade, and a
+        // listing that merely sits active does not either.
+        client.cancel_listing(&seller, &cancelled_id);
+        assert_eq!(client.get_trade_count(), 0);
+    }
+
+    // -----------------------------------------------------------------------
     // Pausability tests
     // -----------------------------------------------------------------------
 
@@ -1576,6 +1707,9 @@ mod test {
 
         let count = client.listing_count();
         assert_eq!(count, 1);
+
+        let trades = client.get_trade_count();
+        assert_eq!(trades, 1);
 
         let admin_addr = client.get_admin();
         assert!(!admin_addr.to_string().is_empty());

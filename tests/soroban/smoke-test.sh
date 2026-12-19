@@ -47,6 +47,7 @@ log "Smoke-testing marketplace ${MARKETPLACE_CONTRACT_ID}"
 expect "marketplace admin is the deployer"      "${SOROBAN_ADMIN_ADDRESS}" "${MARKETPLACE_CONTRACT_ID}" get_admin
 expect "marketplace is not paused"              "false"                    "${MARKETPLACE_CONTRACT_ID}" is_paused
 expect "marketplace starts with zero listings"  "0"                        "${MARKETPLACE_CONTRACT_ID}" listing_count
+expect "marketplace starts with zero trades"    "0"                        "${MARKETPLACE_CONTRACT_ID}" get_trade_count
 
 (( failures == 0 )) || die "${failures} smoke check(s) failed"
 log "All smoke checks passed."

@@ -84,6 +84,14 @@ Returns a seller's on-chain reputation: `completed_trades`, `disputed_trades`, `
 ### `listing_count() → u64`
 Returns the total number of listings ever created.
 
+### `get_trade_count() → u64`
+Returns the total number of executed trades — listings whose escrow funds a
+buyer locked via `deposit_to_escrow`, `purchase_with_auth` or `accept_offer`
+(issue #855). Each listing counts exactly once regardless of how it is later
+settled (`release_payment`, `cancel_and_refund`, `resolve_dispute`).
+Unpurchased, cancelled and expired listings are not counted; use
+`listing_count` for the total number of listings ever created.
+
 ### `pause()` / `unpause()`
 Admin-only circuit breakers.
 
