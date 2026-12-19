@@ -63,7 +63,7 @@ describe("DepositModal submitting state", () => {
       />
     );
 
-    const amountInput = screen.getByRole("textbox");
+    const amountInput = screen.getByRole("spinbutton");
     fireEvent.change(amountInput, { target: { value: "5000" } });
 
     const submit = screen.getByRole("button", {

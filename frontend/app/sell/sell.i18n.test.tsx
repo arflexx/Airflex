@@ -14,6 +14,8 @@ import { catalogs } from "../../i18n/testing";
 import { routing } from "../../i18n/routing";
 
 jest.mock("next-intl", () => jest.requireActual("../../i18n/testing").nextIntlMock);
+// next-intl 4 ships ESM only; `defineRouting` just returns its config.
+jest.mock("next-intl/routing", () => ({ defineRouting: <T,>(config: T): T => config }));
 
 jest.mock("../lib/auth", () => ({
   isAuthenticated: () => true,
