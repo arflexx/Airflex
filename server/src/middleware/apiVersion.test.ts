@@ -6,7 +6,7 @@
 
 import express, { Request, Response } from "express";
 import request from "supertest";
-import { apiVersion } from "./apiVersion";
+import { apiVersion, API_VERSION } from "./apiVersion";
 
 function makeApp() {
   const app = express();
@@ -18,11 +18,11 @@ function makeApp() {
 }
 
 describe("apiVersion middleware", () => {
-  it("sets X-Api-Version: 1 header on every response", async () => {
+  it("sets X-API-Version: 1 header on every response", async () => {
     const app = makeApp();
     const res = await request(app).get("/test");
     expect(res.status).toBe(200);
-    expect(res.headers["x-api-version"]).toBe("1");
+    expect(res.headers["x-api-version"]).toBe(API_VERSION);
   });
 
   it("does not block the request — next() is called", async () => {
@@ -34,6 +34,6 @@ describe("apiVersion middleware", () => {
   it("sets the header even on 404 responses", async () => {
     const app = makeApp();
     const res = await request(app).get("/nonexistent");
-    expect(res.headers["x-api-version"]).toBe("1");
+    expect(res.headers["x-api-version"]).toBe(API_VERSION);
   });
 });

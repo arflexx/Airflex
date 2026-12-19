@@ -56,7 +56,7 @@ describe("GET /health", () => {
     expect(() => new Date(res.body.timestamp)).not.toThrow();
   });
 
-  it("includes the X-Api-Version: 1 response header", async () => {
+  it("includes the X-API-Version: 1 response header", async () => {
     const res = await request(app).get("/health");
     expect(res.headers["x-api-version"]).toBe("1");
   });
