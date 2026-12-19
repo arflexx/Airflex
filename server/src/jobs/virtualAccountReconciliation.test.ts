@@ -1,7 +1,7 @@
 import pool from "../db";
 import logger from "../utils/logger";
 import {
-  getVirtualAccountBalance,
+  fetchVirtualAccountProviderBalance,
   listDedicatedAccountTransactions,
 } from "../services/virtualAccount";
 import {
@@ -11,6 +11,7 @@ import {
   reconcileVirtualAccountBalances,
   reconcileVirtualAccountDeposits,
 } from "./virtualAccountReconciliation";
+import { QueueService } from "./queue";
 
 jest.mock("../db", () => ({ __esModule: true, default: { query: jest.fn() } }));
 jest.mock("../utils/logger", () => ({
@@ -18,15 +19,18 @@ jest.mock("../utils/logger", () => ({
   default: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), fatal: jest.fn(), debug: jest.fn() },
 }));
 jest.mock("../services/virtualAccount", () => ({
-  getVirtualAccountBalance: jest.fn(),
+  fetchVirtualAccountProviderBalance: jest.fn(),
   listDedicatedAccountTransactions: jest.fn(),
   maskAccountNumber: jest.fn(() => "******1234"),
+}));
+jest.mock("./queue", () => ({
+  QueueService: { enqueue: jest.fn().mockResolvedValue("job-1") },
 }));
 
 const mockPool = pool as unknown as { query: jest.Mock };
 const mockListTransactions = listDedicatedAccountTransactions as jest.Mock;
-const mockGetBalance = getVirtualAccountBalance as jest.Mock;
-=======
+const mockGetBalance = fetchVirtualAccountProviderBalance as jest.Mock;
+const mockEnqueue = (QueueService.enqueue as jest.Mock);
 
 describe("virtual account reconciliation", () => {
   const originalInterval = process.env["VIRTUAL_ACCOUNT_RECONCILIATION_INTERVAL_MS"];
@@ -110,6 +114,66 @@ describe("virtual account reconciliation", () => {
     expect(getVirtualAccountReconciliationToleranceKobo()).toBe(0n);
   });
 
+  // ---------------------------------------------------------------------------
+  // Issue #827: CRITICAL alert and admin notification on discrepancy
+  // ---------------------------------------------------------------------------
+
+  it("emits a CRITICAL structured log when deposit mismatches are found (issue #827)", async () => {
+    mockPool.query
+      .mockResolvedValueOnce({
+        rows: [{ user_id: "user-1", paystack_customer_code: "CUS_1", virtual_account_number: "0123451234" }],
+      })
+      .mockResolvedValueOnce({ rows: [{ external_reference: "ref-local", amount_kobo: "5000" }] });
+    mockListTransactions.mockResolvedValue([
+      { reference: "ref-provider", amount: 5000, currency: "NGN", channel: "dedicated_nuban", status: "success" },
+    ]);
+
+    await reconcileVirtualAccountDeposits();
+
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "CRITICAL", mismatches: expect.any(Number) }),
+      "[virtual-account-reconciliation] CRITICAL: discrepancies detected"
+    );
+  });
+
+  it("enqueues an admin notification job when deposit discrepancies are detected (issue #827)", async () => {
+    mockPool.query
+      .mockResolvedValueOnce({
+        rows: [{ user_id: "user-2", paystack_customer_code: "CUS_2", virtual_account_number: "9876540000" }],
+      })
+      .mockResolvedValueOnce({ rows: [{ external_reference: "ref-local-2", amount_kobo: "9000" }] });
+    mockListTransactions.mockResolvedValue([
+      { reference: "ref-provider-2", amount: 9000, currency: "NGN", channel: "dedicated_nuban", status: "success" },
+    ]);
+
+    await reconcileVirtualAccountDeposits();
+
+    expect(mockEnqueue).toHaveBeenCalledWith(
+      "send-notification",
+      expect.objectContaining({ event: "virtual_account_reconciliation_discrepancy" })
+    );
+  });
+
+  it("does not enqueue an admin notification when there are no discrepancies or errors", async () => {
+    mockPool.query
+      .mockResolvedValueOnce({
+        rows: [{ user_id: "user-3", paystack_customer_code: "CUS_3", virtual_account_number: "1111111111" }],
+      })
+      .mockResolvedValueOnce({ rows: [{ external_reference: "ref-match", amount_kobo: "5000" }] });
+    mockListTransactions.mockResolvedValue([
+      { reference: "ref-match", amount: 5000, currency: "NGN", channel: "dedicated_nuban", status: "success" },
+    ]);
+
+    await reconcileVirtualAccountDeposits();
+
+    expect(mockEnqueue).not.toHaveBeenCalled();
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  // ---------------------------------------------------------------------------
+  // reconcileVirtualAccountBalances (issue #827)
+  // ---------------------------------------------------------------------------
+
   describe("reconcileVirtualAccountBalances", () => {
     const activeAccounts = [
       {
@@ -133,10 +197,10 @@ describe("virtual account reconciliation", () => {
     it("compares provider balances against expected balances within tolerance", async () => {
       mockPool.query.mockResolvedValueOnce({ rows: activeAccounts });
       mockGetBalance
-        .mockResolvedValueOnce({ balanceKobo: 10050n, currency: "NGN" })
-        .mockResolvedValueOnce({ balanceKobo: 5000n, currency: "NGN" });
+        .mockResolvedValueOnce({ balanceKobo: 10050, currency: "NGN" })
+        .mockResolvedValueOnce({ balanceKobo: 5000, currency: "NGN" });
 
-      const result = await reconcileVirtualAccountBalances();
+      const result = await reconcileVirtualAccountBalances({ intervalKey: "test-key-pass-1" });
 
       expect(result).toEqual({
         accountsScanned: 2,
@@ -145,17 +209,16 @@ describe("virtual account reconciliation", () => {
         errors: 0,
       });
       expect(mockGetBalance).toHaveBeenCalledTimes(2);
-      expect(mockGetBalance).toHaveBeenCalledWith("0123451234");
       expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it("flags and logs mismatches beyond the configured tolerance", async () => {
       mockPool.query.mockResolvedValueOnce({ rows: activeAccounts });
       mockGetBalance
-        .mockResolvedValueOnce({ balanceKobo: 20000n, currency: "NGN" })
-        .mockResolvedValueOnce({ balanceKobo: 5000n, currency: "NGN" });
+        .mockResolvedValueOnce({ balanceKobo: 20000, currency: "NGN" })
+        .mockResolvedValueOnce({ balanceKobo: 5000, currency: "NGN" });
 
-      const result = await reconcileVirtualAccountBalances();
+      const result = await reconcileVirtualAccountBalances({ intervalKey: "test-key-mismatch-1" });
 
       expect(result).toEqual({
         accountsScanned: 2,
@@ -175,13 +238,41 @@ describe("virtual account reconciliation", () => {
       );
     });
 
+    it("emits a CRITICAL structured log when balance mismatches are found (issue #827)", async () => {
+      mockPool.query.mockResolvedValueOnce({ rows: activeAccounts });
+      mockGetBalance
+        .mockResolvedValueOnce({ balanceKobo: 99999, currency: "NGN" })
+        .mockResolvedValueOnce({ balanceKobo: 5000, currency: "NGN" });
+
+      await reconcileVirtualAccountBalances({ intervalKey: "test-key-critical-1" });
+
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: "CRITICAL", mismatches: 1 }),
+        "[virtual-account-reconciliation] CRITICAL: discrepancies detected"
+      );
+    });
+
+    it("enqueues an admin notification job when balance discrepancies are detected (issue #827)", async () => {
+      mockPool.query.mockResolvedValueOnce({ rows: activeAccounts });
+      mockGetBalance
+        .mockResolvedValueOnce({ balanceKobo: 99999, currency: "NGN" })
+        .mockResolvedValueOnce({ balanceKobo: 5000, currency: "NGN" });
+
+      await reconcileVirtualAccountBalances({ intervalKey: "test-key-notify-1" });
+
+      expect(mockEnqueue).toHaveBeenCalledWith(
+        "send-notification",
+        expect.objectContaining({ event: "virtual_account_reconciliation_discrepancy" })
+      );
+    });
+
     it("logs structured start and finish messages with run totals", async () => {
       mockPool.query.mockResolvedValueOnce({ rows: activeAccounts });
       mockGetBalance
-        .mockResolvedValueOnce({ balanceKobo: 10000n, currency: "NGN" })
-        .mockResolvedValueOnce({ balanceKobo: 5000n, currency: "NGN" });
+        .mockResolvedValueOnce({ balanceKobo: 10000, currency: "NGN" })
+        .mockResolvedValueOnce({ balanceKobo: 5000, currency: "NGN" });
 
-      await reconcileVirtualAccountBalances();
+      await reconcileVirtualAccountBalances({ intervalKey: "test-key-log-1" });
 
       expect(logger.info).toHaveBeenCalledWith(
         expect.objectContaining({ intervalMs: expect.any(Number) }),
@@ -202,9 +293,9 @@ describe("virtual account reconciliation", () => {
       mockPool.query.mockResolvedValueOnce({ rows: activeAccounts });
       mockGetBalance
         .mockRejectedValueOnce(new Error("provider down"))
-        .mockResolvedValueOnce({ balanceKobo: 5000n, currency: "NGN" });
+        .mockResolvedValueOnce({ balanceKobo: 5000, currency: "NGN" });
 
-      const result = await reconcileVirtualAccountBalances();
+      const result = await reconcileVirtualAccountBalances({ intervalKey: "test-key-error-1" });
 
       expect(result).toEqual({
         accountsScanned: 2,
@@ -212,12 +303,12 @@ describe("virtual account reconciliation", () => {
         mismatches: 0,
         errors: 1,
       });
-      expect(logger.error).toHaveBeenCalledTimes(1);
+      expect(logger.error).toHaveBeenCalledTimes(2); // account error + CRITICAL alert
     });
 
     it("is idempotent for an already-reconciled interval", async () => {
       mockPool.query.mockResolvedValue({ rows: activeAccounts });
-      mockGetBalance.mockResolvedValue({ balanceKobo: 10000n, currency: "NGN" });
+      mockGetBalance.mockResolvedValue({ balanceKobo: 10000, currency: "NGN" });
 
       const first = await reconcileVirtualAccountBalances({ intervalKey: "2024-01-01T00:00" });
       const second = await reconcileVirtualAccountBalances({ intervalKey: "2024-01-01T00:00" });

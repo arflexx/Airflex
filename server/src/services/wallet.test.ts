@@ -9,7 +9,7 @@ import { WalletService } from "./wallet";
  */
 class FakeLedgerDb {
   balances = new Map<string, number>();
-  ledger: Array<{ user_id: string; amount: number; direction: string; type: string; external_reference: string | null }> = [];
+  ledger: Array<{ user_id: string; amount: number; direction: string; type: string; external_reference: string | null; currency: string }> = [];
   statements: string[] = [];
   /** external references that the fake treats as already-present (conflict). */
   conflictRefs = new Set<string>();
@@ -38,6 +38,7 @@ class FakeLedgerDb {
         direction: p[3] as string,
         type: p[4] as string,
         external_reference: ref,
+        currency: (p[6] as string | undefined) ?? "NGN",
       });
       return { rows: [], rowCount: 1 };
     }
@@ -170,5 +171,76 @@ describe("WalletService denormalised balance", () => {
     expect(sql[0]).toMatch(/^INSERT INTO transactions/);
     expect(sql[1]).toBe("UPDATE users SET balance = balance + $1 WHERE id = $2");
     expect(query.mock.calls[1]![1]).toEqual([10, USER]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #816: currency field persistence
+// ---------------------------------------------------------------------------
+
+describe("WalletService currency field (issue #816)", () => {
+  let db: FakeLedgerDb;
+
+  beforeEach(() => {
+    db = new FakeLedgerDb();
+    db.balances.set(USER, 0);
+  });
+
+  it("defaults currency to NGN when not supplied", async () => {
+    const wallet = new WalletService(db.client());
+    await wallet.credit({ userId: USER, amount: 100, type: "deposit", externalReference: "ref-ngn" });
+
+    const entry = db.ledger.find((r) => r.external_reference === "ref-ngn");
+    expect(entry).toBeDefined();
+    expect(entry!.currency).toBe("NGN");
+  });
+
+  it("persists an explicit currency when supplied", async () => {
+    const wallet = new WalletService(db.client());
+    await wallet.credit({
+      userId: USER,
+      amount: 50,
+      type: "deposit",
+      externalReference: "ref-usd",
+      currency: "USD",
+    });
+
+    const entry = db.ledger.find((r) => r.external_reference === "ref-usd");
+    expect(entry).toBeDefined();
+    expect(entry!.currency).toBe("USD");
+  });
+
+  it("includes currency ($7) in the INSERT statement", async () => {
+    const query = jest.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const wallet = new WalletService({ query } as unknown as PoolClient);
+
+    await wallet.credit({ userId: USER, amount: 10, type: "deposit", externalReference: "r1" });
+
+    const [sql, params] = query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain("currency");
+    expect(params[6]).toBe("NGN");
+  });
+
+  it("passes explicit currency as the 7th INSERT parameter", async () => {
+    const query = jest.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const wallet = new WalletService({ query } as unknown as PoolClient);
+
+    await wallet.credit({
+      userId: USER,
+      amount: 10,
+      type: "deposit",
+      externalReference: "r2",
+      currency: "GBP",
+    });
+
+    const [, params] = query.mock.calls[0] as [string, unknown[]];
+    expect(params[6]).toBe("GBP");
+  });
+
+  it("persists NGN currency for debit entries", async () => {
+    const wallet = new WalletService(db.client());
+    await wallet.debit(USER, 25, TRADE);
+
+    expect(db.ledger[0]!.currency).toBe("NGN");
   });
 });

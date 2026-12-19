@@ -20,6 +20,11 @@ export interface WalletTransactionInput {
   tradeId?: string | null;
   /** External payment reference (e.g. Paystack reference) for deposit types. */
   externalReference?: string | null;
+  /**
+   * ISO 4217 currency code for this transaction (issue #816).
+   * Defaults to 'NGN' when omitted — all current transactions are in Naira.
+   */
+  currency?: string;
 }
 
 /**
@@ -214,9 +219,10 @@ export class WalletService {
     direction: WalletDirection,
     input: WalletTransactionInput
   ): Promise<boolean> {
+    const currency = input.currency ?? "NGN";
     const inserted = await this.client.query(
-      `INSERT INTO transactions (user_id, trade_id, amount, direction, type, external_reference)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO transactions (user_id, trade_id, amount, direction, type, external_reference, currency)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT DO NOTHING`,
       [
         input.userId,
@@ -225,6 +231,7 @@ export class WalletService {
         direction,
         input.type,
         input.externalReference ?? null,
+        currency,
       ]
     );
 
