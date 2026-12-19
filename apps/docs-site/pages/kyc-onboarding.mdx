@@ -8,7 +8,8 @@ import { Callout } from "nextra/components";
 
 Seller verification (KYC) is required before you can create a trade listing.
 The `/kyc` flow collects your legal name, date of birth, Nigerian National
-Identification Number (NIN), and a selfie or identity document photo.
+Identification Number (NIN), a selfie or identity document photo, and the
+expiry date printed on that document.
 
 Everything on this page reflects the current server behaviour in
 [`server/src/routes/kyc.ts`](https://github.com/arflexx/Airflex/blob/main/server/src/routes/kyc.ts),
@@ -26,6 +27,7 @@ and [`server/src/jobs/kycExpiry.ts`](https://github.com/arflexx/Airflex/blob/mai
 | **File formats** | JPEG (`image/jpeg`) or PNG (`image/png`). PDFs, HEIC and other formats are rejected. |
 | **Maximum size** | 5 MB, one file per submission. |
 | **Personal details** | Legal name (at least first and last name) and a date of birth in the past. |
+| **Document expiry** | Required `YYYY-MM-DD` date from the document, strictly in the future (at most 15 years ahead). Already-expired documents are refused — renew first, then submit. |
 
 The form does not distinguish document classes (passport, driver's licence,
 voter's card); submit the document requested by the in-app instructions, and
@@ -91,8 +93,11 @@ can find it in the server logs.
 
 ## Document expiry and renewal
 
-- **When it expires:** each account can carry a `kyc_document_expiry` date — the
-  expiry date of the identity document on file.
+- **When it expires:** every submission records a `kyc_document_expiry` date —
+  the expiry date of the identity document on file, validated at submission
+  time (issue #848). An expired or same-day-lapsing document never reaches
+  the review queue: it is refused with `422` and the renewal flow applies
+  instead.
 - **Warning trigger:** a daily background job (`kyc-document-expiry`) finds every
   account whose document expires within `KYC_EXPIRY_WARNING_DAYS` days
   (default **30**) or has already expired. Each affected user gets at most one
@@ -118,7 +123,8 @@ returned to the app, so check these common causes before resubmitting:
 1. The legal name has at least two words and matches your document.
 2. The date of birth is valid, in the past, and matches your document.
 3. The NIN is exactly 11 digits.
-4. The photo is JPEG or PNG, at most 5 MB, sharp, and shows the whole document.
+4. The document expiry date is a valid future date taken from the document.
+5. The photo is JPEG or PNG, at most 5 MB, sharp, and shows the whole document.
 
 Submitting replaces the previous document: the old object is deleted from
 storage and the new submission moves back to **Pending**.
@@ -133,6 +139,7 @@ storage and the new submission moves back to **Pending**.
 | `422` | `Only JPEG or PNG images are accepted.` | Wrong file type. |
 | `422` | `File size must not exceed 5 MB.` | File too large. |
 | `422` | `Full legal name must contain at least two words.` / `Enter a valid date of birth.` / `NIN must be exactly 11 digits.` / `Document photo is required.` | Field validation. |
+| `422` | `Document expiry date is required.` / `Enter a valid document expiry date (YYYY-MM-DD).` / `Your document has expired. Renew it and submit the current document.` / `Document expiry date is too far in the future.` | Document expiry validation (issue #848). |
 
 ### Rate limit
 

@@ -15,6 +15,8 @@ async function completeKycForm(page: Page, documentName: string) {
   await page.getByLabel(/National Identification Number/).fill("12345678901");
   await page.getByRole("button", { name: "Continue" }).click();
 
+  const expiryYear = new Date().getFullYear() + 5;
+  await page.getByLabel("Document expiry date").fill(`${expiryYear}-06-30`);
   await page.getByLabel(/Selfie or identity document photo/).setInputFiles(
     path.join(fixtures, documentName),
   );
