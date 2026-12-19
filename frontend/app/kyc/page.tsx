@@ -27,14 +27,33 @@ interface FieldErrors {
   dateOfBirth?: string;
   nin?: string;
   document?: string;
+  documentExpiry?: string;
 }
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const ACCEPTED_TYPES = ["image/jpeg", "image/png"];
+/** Furthest-ahead expiry date accepted by the API (issue #848). */
+const MAX_EXPIRY_YEARS = 15;
 
 // ---------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------
+
+/** True when `value` is a YYYY-MM-DD string naming a real calendar day. */
+function isValidCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year!, month! - 1, day!));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month! - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+function startOfUtcDay(date: Date): number {
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
 
 function validateStep1(fields: Step1Fields): FieldErrors {
   const errors: FieldErrors = {};
@@ -86,6 +105,36 @@ function validateDocument(file: File | null): FieldErrors {
 
   if (file.size > MAX_FILE_BYTES) {
     errors.document = "File size must not exceed 5 MB.";
+  }
+
+  return errors;
+}
+
+/**
+ * Mirrors the server-side expiry validation (issue #848): a real calendar
+ * date, strictly in the future, and no further out than MAX_EXPIRY_YEARS.
+ */
+function validateDocumentExpiry(expiry: string): FieldErrors {
+  const errors: FieldErrors = {};
+  const value = expiry.trim();
+
+  if (!value) {
+    errors.documentExpiry = "Document expiry date is required.";
+    return errors;
+  }
+
+  if (!isValidCalendarDate(value)) {
+    errors.documentExpiry = "Enter a valid document expiry date (YYYY-MM-DD).";
+    return errors;
+  }
+
+  const expiryTs = Date.parse(`${value}T00:00:00Z`);
+  const today = startOfUtcDay(new Date());
+
+  if (expiryTs <= today) {
+    errors.documentExpiry = "Your document has expired. Renew it and submit the current document.";
+  } else if (expiryTs > today + MAX_EXPIRY_YEARS * 365 * 24 * 60 * 60 * 1000) {
+    errors.documentExpiry = "Document expiry date is too far in the future.";
   }
 
   return errors;
@@ -265,6 +314,7 @@ export default function KycPage() {
   const [step1, setStep1] = useState<Step1Fields>({ legalName: "", dateOfBirth: "" });
   const [step2, setStep2] = useState<Step2Fields>({ nin: "" });
   const [document, setDocument] = useState<File | null>(null);
+  const [documentExpiry, setDocumentExpiry] = useState("");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -337,7 +387,10 @@ export default function KycPage() {
     if (rateLimited) return;
     setServerError(null);
 
-    const fieldErrors = validateDocument(document);
+    const fieldErrors = {
+      ...validateDocument(document),
+      ...validateDocumentExpiry(documentExpiry),
+    };
     if (Object.keys(fieldErrors).length > 0) {
       setErrors(fieldErrors);
       return;
@@ -359,6 +412,7 @@ export default function KycPage() {
       formData.append("legalName", step1.legalName.trim());
       formData.append("dateOfBirth", step1.dateOfBirth);
       formData.append("nin", step2.nin.trim());
+      formData.append("documentExpiry", documentExpiry.trim());
       if (document) {
         formData.append("document", document);
       }
@@ -568,6 +622,22 @@ export default function KycPage() {
               </p>
             )}
           </div>
+
+          <Input
+            id="documentExpiry"
+            label="Document expiry date"
+            name="documentExpiry"
+            type="date"
+            value={documentExpiry}
+            onChange={(e) => {
+              setDocumentExpiry(e.target.value);
+              if (errors.documentExpiry)
+                setErrors((prev) => ({ ...prev, documentExpiry: undefined }));
+            }}
+            error={errors.documentExpiry}
+            helperText="The expiry date printed on the document you are uploading."
+            disabled={loading}
+          />
 
           {previewUrl && (
             <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-600 dark:bg-gray-700/50">

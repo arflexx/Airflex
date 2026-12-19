@@ -1,5 +1,5 @@
 /**
- * kyc.ts — issue #248
+ * kyc.ts — issues #114 / #248 / #848
  *
  * KYC document upload route.  File storage is now handled through the
  * StorageProvider abstraction so the route is decoupled from the local
@@ -8,6 +8,13 @@
  *
  * `kyc_document_path` now stores the object-store key (e.g.
  * "kyc/2024/07/<uuid>.jpg") rather than an absolute filesystem path.
+ *
+ * Since issue #848 the submission also carries the identity document's
+ * expiry date.  It is validated with `kycSubmissionSchema` — an expired
+ * (or already-lapsing-today) document is refused with 422 so the renewal
+ * flow, not the review queue, handles it — and persisted to
+ * `users.kyc_document_expiry`, which the daily expiry-notification job
+ * (jobs/kycExpiry.ts) reads.
  */
 
 import { Router } from "express";
@@ -18,6 +25,11 @@ import pool from "../db";
 import { authenticate, AuthenticatedRequest } from "../middleware/authenticate";
 import { rateLimitKyc } from "../middleware/rateLimitKyc";
 import { getStorageProvider, MAX_FILE_BYTES, ALLOWED_MIME } from "../storage";
+import {
+  kycSubmissionSchema,
+  firstKycSubmissionIssue,
+  type KycSubmissionInput,
+} from "../schemas/kyc.schemas";
 import logger from "../utils/logger";
 
 const router = Router();
@@ -27,6 +39,7 @@ interface KycFields {
   legalName?: string;
   dateOfBirth?: string;
   nin?: string;
+  documentExpiry?: string;
 }
 
 interface ParsedMultipart {
@@ -57,8 +70,15 @@ function parseAndUploadMultipart(req: AuthenticatedRequest): Promise<ParsedMulti
       limits: { fileSize: MAX_FILE_BYTES, files: 1 },
     });
 
+    const allowedFields: Array<keyof KycFields> = [
+      "legalName",
+      "dateOfBirth",
+      "nin",
+      "documentExpiry",
+    ];
+
     busboy.on("field", (name, value) => {
-      if (name === "legalName" || name === "dateOfBirth" || name === "nin") {
+      if ((allowedFields as string[]).includes(name)) {
         fields[name as keyof KycFields] = value;
       }
     });
@@ -121,31 +141,26 @@ function parseAndUploadMultipart(req: AuthenticatedRequest): Promise<ParsedMulti
   });
 }
 
-function validateFields(fields: KycFields, hasFile: boolean): string | null {
-  const name = fields.legalName?.trim() ?? "";
-  if (!name || name.split(/\s+/).filter(Boolean).length < 2) {
-    return "Full legal name must contain at least two words.";
-  }
-
-  if (!fields.dateOfBirth) {
-    return "Date of birth is required.";
-  }
-
-  const dob = new Date(fields.dateOfBirth);
-  if (Number.isNaN(dob.getTime()) || dob >= new Date()) {
-    return "Enter a valid date of birth.";
-  }
-
-  const nin = fields.nin?.trim() ?? "";
-  if (!/^\d{11}$/.test(nin)) {
-    return "NIN must be exactly 11 digits.";
-  }
-
+/**
+ * Validates the parsed multipart fields against `kycSubmissionSchema`
+ * (issue #848) and returns the first user-facing error message, or null
+ * when the submission is well formed — including a document expiry date
+ * that is a real calendar day strictly in the future.
+ */
+function validateFields(
+  fields: KycFields,
+  hasFile: boolean
+): { error: string | null; value?: KycSubmissionInput } {
   if (!hasFile) {
-    return "Document photo is required.";
+    return { error: "Document photo is required." };
   }
 
-  return null;
+  const parsed = kycSubmissionSchema.safeParse(fields);
+  if (!parsed.success) {
+    return { error: firstKycSubmissionIssue(parsed.error) };
+  }
+
+  return { error: null, value: parsed.data };
 }
 
 // ---------------------------------------------------------------------------
@@ -178,8 +193,8 @@ router.post("/submit", authenticate, rateLimitKyc, async (req, res) => {
     return;
   }
 
-  const validationError = validateFields(parsed.fields, Boolean(parsed.objectKey));
-  if (validationError) {
+  const validation = validateFields(parsed.fields, Boolean(parsed.objectKey));
+  if (validation.error) {
     // No file was uploaded to the store if validation fails here, but guard
     // defensively in case a file was uploaded before field validation ran.
     if (parsed.objectKey) {
@@ -189,9 +204,11 @@ router.post("/submit", authenticate, rateLimitKyc, async (req, res) => {
           logger.warn({ key: parsed.objectKey, err: e.message }, "[kyc] cleanup failed after field validation error")
         );
     }
-    res.status(422).json({ error: validationError });
+    res.status(422).json({ error: validation.error });
     return;
   }
+
+  const submission = validation.value!;
 
   const { rows: existing } = await pool.query<{
     kyc_status: string | null;
@@ -239,25 +256,31 @@ router.post("/submit", authenticate, rateLimitKyc, async (req, res) => {
   }
 
   // `kyc_document_path` now stores the object-store key, not a filesystem path.
+  // `kyc_document_expiry` (issue #848) feeds the expiry-notification job.
   await pool.query(
     `UPDATE users
-     SET kyc_status        = 'pending',
-         kyc_legal_name    = $1,
-         kyc_date_of_birth = $2,
-         kyc_nin           = $3,
-         kyc_document_path = $4,
-         updated_at        = NOW()
-     WHERE id = $5`,
+     SET kyc_status          = 'pending',
+         kyc_legal_name      = $1,
+         kyc_date_of_birth   = $2,
+         kyc_nin             = $3,
+         kyc_document_path   = $4,
+         kyc_document_expiry = $5,
+         updated_at          = NOW()
+     WHERE id = $6`,
     [
-      parsed.fields.legalName!.trim(),
-      parsed.fields.dateOfBirth,
-      parsed.fields.nin!.trim(),
-      parsed.objectKey,   // object-store key, e.g. "kyc/2024/07/<uuid>.jpg"
+      submission.legalName,
+      submission.dateOfBirth,
+      submission.nin,
+      parsed.objectKey,      // object-store key, e.g. "kyc/2024/07/<uuid>.jpg"
+      submission.documentExpiry, // validated YYYY-MM-DD expiry of the document
       userId,
     ]
   );
 
-  logger.info({ userId, key: parsed.objectKey }, "[kyc] submission received");
+  logger.info(
+    { userId, key: parsed.objectKey, documentExpiry: submission.documentExpiry },
+    "[kyc] submission received"
+  );
 
   res.status(200).json({
     message: "KYC submitted successfully. Pending admin review.",
