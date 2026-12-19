@@ -314,6 +314,12 @@ router.post(
       return;
     }
 
+    const minWithdrawal = Number(process.env["MIN_WITHDRAWAL_NGN"] ?? 100);
+    if (amountNum < (Number.isFinite(minWithdrawal) ? minWithdrawal : 100)) {
+      res.status(400).json({ error: "Amount below minimum." });
+      return;
+    }
+
     if (typeof bank_code !== "string" || bank_code.trim() === "") {
       res.status(400).json({ error: "Invalid bank_code" });
       return;
