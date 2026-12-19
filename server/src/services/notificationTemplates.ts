@@ -67,6 +67,14 @@ export const NOTIFICATION_TEMPLATES = {
     "AirFlex: Your KYC document expires on {expiryDate}. Please renew it in the app to keep your account active.",
   KYC_ADMIN_SUMMARY:
     "AirFlex admin: {count} KYC document(s) are expired or expiring soon. Review the affected accounts.",
+
+  /**
+   * Sent to the buyer when the seller cancels an Active or Locked trade (issue #820).
+   * Includes the trade reference so the buyer can identify which trade was affected.
+   */
+  TRADE_SELLER_CANCELLED:
+    "AirFlex: The seller has cancelled trade {tradeId}. " +
+    "Any locked funds will be refunded to your wallet. We're sorry for the inconvenience.",
 } as const;
 
 export type NotificationTemplateKey = keyof typeof NOTIFICATION_TEMPLATES;
@@ -185,6 +193,16 @@ export const NOTIFICATION_EMAIL_TEMPLATES: Record<
     text:
       "{count} KYC document(s) are expired or expiring soon.\n\n" +
       "Review the affected accounts.",
+  },
+
+  TRADE_SELLER_CANCELLED: {
+    subject: "AirFlex: Trade {tradeId} cancelled by seller",
+    html:
+      "<p>The seller has cancelled trade <strong>{tradeId}</strong>.</p>" +
+      "<p>Any locked funds will be refunded to your wallet. We're sorry for the inconvenience.</p>",
+    text:
+      "The seller has cancelled trade {tradeId}.\n\n" +
+      "Any locked funds will be refunded to your wallet. We're sorry for the inconvenience.",
   },
 };
 

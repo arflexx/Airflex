@@ -34,6 +34,7 @@ export const NOTIFICATION_TYPES = [
   "trade_completed",
   "trade_cancelled",
   "trade_disputed",
+  "trade_seller_cancelled",
   "deletion_scheduled",
   "wallet_funded",
   "custom",
@@ -95,6 +96,10 @@ const TEMPLATES: Record<NotificationType, (vars: Record<string, string>) => stri
   trade_cancelled: (v) =>
     `AirFlex: Trade (${v["tradeId"] ?? "N/A"}) has been cancelled. ` +
     `Any locked funds will be refunded.`,
+
+  trade_seller_cancelled: (v) =>
+    `AirFlex: The seller has cancelled trade (${v["tradeId"] ?? "N/A"}). ` +
+    `Any locked funds will be refunded to your wallet. We're sorry for the inconvenience.`,
 
   trade_disputed: (v) =>
     `AirFlex: Trade (${v["tradeId"] ?? "N/A"}) has been escalated to a dispute. ` +

@@ -63,6 +63,26 @@ describe("sendNotificationProcessor (issue #678)", () => {
     expect(body.sms).toContain("Your trade (trd_1) has been locked");
   });
 
+  it("renders trade_seller_cancelled template for the buyer (issue #820)", async () => {
+    await sendNotificationProcessor(
+      makeJob({ type: "trade_seller_cancelled", message: undefined, vars: { tradeId: "trd_42" } })
+    );
+
+    const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
+    expect(body.sms).toContain("trd_42");
+    expect(body.sms).toContain("seller has cancelled");
+  });
+
+  it("renders trade_seller_cancelled with fallback tradeId when vars omitted (issue #820)", async () => {
+    await sendNotificationProcessor(
+      makeJob({ type: "trade_seller_cancelled", message: undefined, vars: {} })
+    );
+
+    const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
+    expect(body.sms).toContain("N/A");
+    expect(body.sms).toContain("seller has cancelled");
+  });
+
   it.each([500, 502, 503, 429, 408])("throws on transient HTTP %i so the queue retries", async (status) => {
     fetchMock.mockResolvedValueOnce({ ok: false, status, text: async () => "busy" });
 

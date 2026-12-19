@@ -118,9 +118,10 @@ router.get(
       referral_code: string | null;
       role: string | null;
       virtual_account_number: string | null;
+      display_handle: string | null;
     }>(
       `SELECT id, phone, created_at, stellar_public_key, kyc_status, referral_code,
-              role, virtual_account_number
+              role, virtual_account_number, display_handle
        FROM users
        WHERE id = $1
        LIMIT 1`,
@@ -154,6 +155,7 @@ router.get(
         kycStatus:             user.kyc_status ?? "unverified",
         referralCode:          user.referral_code ?? "",
         virtualAccountNumber:  user.virtual_account_number ?? "",
+        display_handle:        user.display_handle ?? null,
       },
     });
   }
