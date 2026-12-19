@@ -123,6 +123,29 @@ describe("Custom 404 Page With Navigation Suggestions (Issue #472)", () => {
     expect(walletLinks[0]).toHaveAttribute("href", "/wallet");
   });
 
+  it("renders a custom SVG illustration and a Go to marketplace link below it", () => {
+    mockedUseAuth.mockReturnValue({
+      user: null,
+      isLoading: false,
+      role: "user",
+      token: null,
+      login: jest.fn(),
+      logout: jest.fn(),
+    });
+
+    render(<NotFound />);
+
+    const illustration = screen.getByTestId("not-found-illustration");
+    expect(illustration.tagName.toLowerCase()).toBe("svg");
+    expect(illustration).toBeInTheDocument();
+
+    const marketplaceLink = screen.getByRole("link", { name: "Go to marketplace" });
+    expect(marketplaceLink).toHaveAttribute("href", "/");
+    expect(
+      illustration.compareDocumentPosition(marketplaceLink) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
   it("renders semantic footer with GitHub repository link", () => {
     mockedUseAuth.mockReturnValue({
       user: null,

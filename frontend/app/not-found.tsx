@@ -54,9 +54,60 @@ export default function NotFound() {
             404
           </p>
 
-          <span aria-hidden="true" className="mt-2 block text-5xl">
-            🔍
-          </span>
+          <svg
+            role="img"
+            aria-label="Page not found illustration"
+            data-testid="not-found-illustration"
+            viewBox="0 0 240 160"
+            className="mx-auto mt-2 h-40 w-auto"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <circle cx="120" cy="80" r="64" className="fill-violet-100 dark:fill-violet-900/40" />
+            <rect
+              x="72"
+              y="46"
+              width="96"
+              height="68"
+              rx="10"
+              className="fill-white stroke-violet-500 dark:fill-gray-800"
+              strokeWidth="3"
+            />
+            <path
+              d="M72 66h96"
+              className="stroke-violet-500"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+            <circle cx="86" cy="56" r="3" className="fill-violet-400" />
+            <circle cx="98" cy="56" r="3" className="fill-violet-400" />
+            <path
+              d="M96 84h48M96 98h32"
+              className="stroke-violet-300 dark:stroke-violet-600"
+              strokeWidth="4"
+              strokeLinecap="round"
+            />
+            <circle
+              cx="164"
+              cy="112"
+              r="20"
+              className="fill-white stroke-violet-500 dark:fill-gray-800"
+              strokeWidth="3"
+            />
+            <path
+              d="M178 126l14 14"
+              className="stroke-violet-500"
+              strokeWidth="4"
+              strokeLinecap="round"
+            />
+          </svg>
+
+          <Link
+            href="/"
+            className="mt-4 inline-block text-sm font-semibold text-violet-600 hover:text-violet-800 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-violet-500 rounded transition-colors dark:text-violet-400 dark:hover:text-violet-300"
+          >
+            Go to marketplace
+          </Link>
 
           <h1 className="mt-4 text-2xl font-extrabold tracking-tight text-gray-900 dark:text-gray-100">
             {t("heading")}
