@@ -20,6 +20,7 @@ process.env["TERMII_API_KEY"] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
 import request from "supertest";
 import app from "./index";
 import * as pool from "./db/pool";
+import logger from "./utils/logger";
 
 describe("GET /health", () => {
   // No database in unit tests: stub the SELECT 1 probe.
@@ -59,6 +60,27 @@ describe("GET /health", () => {
   it("includes the X-API-Version: 1 response header", async () => {
     const res = await request(app).get("/health");
     expect(res.headers["x-api-version"]).toBe("1");
+  });
+});
+
+describe("startup timing", () => {
+  it("emits a server_startup_ms log entry after routes are registered", () => {
+    const infoSpy = jest.spyOn(logger, "info");
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      require("./index");
+    });
+    const startupCall = infoSpy.mock.calls.find(
+      (call) =>
+        typeof call[0] === "object" &&
+        call[0] !== null &&
+        "server_startup_ms" in (call[0] as Record<string, unknown>)
+    );
+    expect(startupCall).toBeDefined();
+    expect(typeof (startupCall?.[0] as Record<string, unknown>)["server_startup_ms"]).toBe(
+      "number"
+    );
+    infoSpy.mockRestore();
   });
 });
 
