@@ -32,7 +32,7 @@ export const CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 export const CORS_ALLOWED_HEADERS = ["Content-Type", "Authorization", "Idempotency-Key", "X-Request-Id"];
 
 /** Response headers exposed to browser JavaScript. */
-export const CORS_EXPOSED_HEADERS = ["X-Api-Version", "X-Request-Id", "Retry-After"];
+export const CORS_EXPOSED_HEADERS = ["X-API-Version", "X-Request-Id", "Retry-After"];
 
 /** Seconds browsers may cache a successful preflight. */
 export const CORS_PREFLIGHT_MAX_AGE = 600;

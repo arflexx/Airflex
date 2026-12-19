@@ -23,6 +23,9 @@ const isTest =
   process.env["NODE_ENV"] === "test" ||
   process.env["JEST_WORKER_ID"] !== undefined;
 
+// Start of server initialisation, used for the server_startup_ms log (issue #843).
+const startupStartedAt = Date.now();
+
 try {
   assertEnvValid();
 } catch (envErr) {
@@ -177,6 +180,12 @@ app.use((_req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 
 app.use(errorHandler);
+
+// All middleware and routes are registered — record how long initialisation took.
+logger.info(
+  { server_startup_ms: Date.now() - startupStartedAt },
+  "Server initialisation complete"
+);
 
 // ---------------------------------------------------------------------------
 // Start
