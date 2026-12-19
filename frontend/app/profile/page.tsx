@@ -374,6 +374,7 @@ export default function ProfilePage() {
         setDeleteSuccess(data.message || "Account deletion scheduled. Your personal data will be anonymised in 30 days.");
         setTimeout(() => {
           setIsDeleteModalOpen(false);
+          window.location.href = "/";
         }, 2000);
       }
     } catch {
