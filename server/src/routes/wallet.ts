@@ -187,10 +187,27 @@ router.get(
       return;
     }
 
+    // Per-denomination breakdown. XLM is the only denomination currently
+    // returned by getWalletBalance(); NGN conversion uses the configured rate.
+    const xlmNgnRate = Number(process.env["XLM_NGN_RATE"] ?? "0") || 0;
+    const xlmAmount = Number(balance) || 0;
+    const assets = [
+      {
+        code: "XLM",
+        amount: xlmAmount,
+        ngn_equivalent: Number((xlmAmount * xlmNgnRate).toFixed(2)),
+      },
+    ];
+    const total_ngn = Number(
+      assets.reduce((sum, a) => sum + a.ngn_equivalent, 0).toFixed(2)
+    );
+
     res.status(200).json({
       publicKey,
       balance,          // XLM balance as a decimal string, e.g. "10000.0000000"
       asset: "XLM",
+      total_ngn,
+      assets,
       network: process.env["STELLAR_NETWORK"] ?? "testnet",
       // Virtual bank account for NGN deposits — null while still provisioning
       virtualAccount: virtual_account_number

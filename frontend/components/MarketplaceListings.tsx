@@ -174,6 +174,10 @@ export default function MarketplaceListings({
   const [carrier, setCarrier] = useState<string>(searchParams?.get("carrier") ?? "");
   const [minAmount, setMinAmount] = useState<string>(searchParams?.get("minAmount") ?? "");
   const [maxAmount, setMaxAmount] = useState<string>(searchParams?.get("maxAmount") ?? "");
+  const [page, setPage] = useState<number>(() => {
+    const raw = Number(searchParams?.get("page") ?? "1");
+    return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1;
+  });
 
   const [trades, setTrades] = useState<TradeOffer[]>(initialTrades);
   const [pagination, setPagination] = useState(initialPagination);
