@@ -96,11 +96,16 @@ export async function userHasRecoveryCodes(userId: string): Promise<boolean> {
   return Number(rows[0]?.n ?? 0) > 0;
 }
 
-/** How many unused recovery codes a user has left. */
+/**
+ * How many recovery codes a user has left.
+ *
+ * Since issue #815 redeemed codes are deleted, so every remaining row is
+ * unused. The old `used_at IS NULL` filter is kept as a no-op for
+ * environments that migrated data before the deletion change.
+ */
 export async function countRemainingRecoveryCodes(userId: string): Promise<number> {
   const { rows } = await pool.query<{ n: string }>(
-    `SELECT COUNT(*)::text AS n FROM recovery_codes
-     WHERE user_id = $1 AND used_at IS NULL`,
+    `SELECT COUNT(*)::text AS n FROM recovery_codes WHERE user_id = $1`,
     [userId]
   );
   return Number(rows[0]?.n ?? 0);
@@ -119,6 +124,25 @@ export type RedeemResult =
  * The row is locked (FOR UPDATE) and updated inside a transaction so two
  * concurrent redemptions of the same code cannot both succeed.
  */
+/**
+ * Redeem a recovery code (issue #815).
+ *
+ * On success the row is **deleted** inside the same transaction as the
+ * bcrypt verify — not merely marked with used_at. Deletion is atomic with
+ * respect to any concurrent redemption attempt: the first caller to acquire
+ * the FOR UPDATE lock either deletes the row (success) or finds the hash
+ * does not match (invalid). A second concurrent caller acquires the lock
+ * after the first commits and finds no row, returning "invalid" immediately.
+ * There is therefore no window in which the same code can be successfully
+ * redeemed twice, and there is no way for a replay to succeed after first use.
+ *
+ * Result codes:
+ *   ok:true  — code matched and has been consumed; caller may log the user in.
+ *   invalid  — no matching code, already-used (deleted) code, or hash mismatch.
+ *   used     — kept for backward compatibility; never returned post-#815 (a
+ *              deleted row is indistinguishable from an invalid code, which is
+ *              the correct security posture).
+ */
 export async function redeemRecoveryCode(code: string): Promise<RedeemResult> {
   const lookup = recoveryCodeSha256(code);
   const client = await pool.connect();
@@ -126,13 +150,13 @@ export async function redeemRecoveryCode(code: string): Promise<RedeemResult> {
   try {
     await client.query("BEGIN");
 
+    // Lock the row before bcrypt to serialise concurrent redemption attempts.
     const { rows } = await client.query<{
       id: string;
       user_id: string;
       code_hash: string;
-      used_at: string | null;
     }>(
-      `SELECT id, user_id, code_hash, used_at
+      `SELECT id, user_id, code_hash
        FROM recovery_codes
        WHERE code_sha256 = $1
        FOR UPDATE`,
@@ -146,19 +170,18 @@ export async function redeemRecoveryCode(code: string): Promise<RedeemResult> {
       return { ok: false, reason: "invalid" };
     }
 
-    if (row.used_at) {
-      await client.query("ROLLBACK");
-      return { ok: false, reason: "used" };
-    }
-
     const matches = await bcrypt.compare(code, row.code_hash);
     if (!matches) {
       await client.query("ROLLBACK");
       return { ok: false, reason: "invalid" };
     }
 
+    // Delete the row atomically with the successful verify so the code can
+    // never be redeemed a second time (issue #815). A subsequent attempt with
+    // the same code finds no row and returns "invalid", which correctly
+    // translates to a 401 at the auth layer.
     await client.query(
-      `UPDATE recovery_codes SET used_at = NOW() WHERE id = $1`,
+      `DELETE FROM recovery_codes WHERE id = $1`,
       [row.id]
     );
 

@@ -11,6 +11,7 @@ import {
   nativeToScVal,
   scValToNative,
   Contract,
+  StrKey,
 } from "@stellar/stellar-sdk";
 import { createCipheriv, createDecipheriv, randomBytes } from "crypto";
 import {
@@ -1170,4 +1171,22 @@ function scValToString(val: xdr.ScVal): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// ---------------------------------------------------------------------------
+// Address validation (issue #822)
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns true when `address` is a valid Stellar Ed25519 public key (G…).
+ *
+ * Uses the SDK's own StrKey.isValidEd25519PublicKey so the check is kept
+ * consistent with any keypair we'd later try to load from the same string.
+ */
+export function isValidStellarAddress(address: string): boolean {
+  try {
+    return StrKey.isValidEd25519PublicKey(address);
+  } catch {
+    return false;
+  }
 }
