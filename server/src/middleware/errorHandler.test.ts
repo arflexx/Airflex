@@ -64,4 +64,23 @@ describe("errorHandler", () => {
       process.env.NODE_ENV = originalEnv;
     });
   });
+
+  it("sets VALIDATION_ERROR code for 400 responses without an explicit code", () => {
+    const originalEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+
+    const app = express();
+    app.get("/error", (req, res, next) => {
+      const err = new Error("Bad request") as Error & { status: number };
+      err.status = 400;
+      next(err);
+    });
+    app.use(errorHandler);
+
+    return request(app).get("/error").expect(400).then((res) => {
+      expect(res.body).toHaveProperty("code", "VALIDATION_ERROR");
+    }).finally(() => {
+      process.env.NODE_ENV = originalEnv;
+    });
+  });
 });
