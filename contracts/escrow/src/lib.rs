@@ -329,7 +329,9 @@ fn record_buyer_trade(env: &Env, buyer: &Address, trade_id: u64) {
     }
     ids.push_back(trade_id);
     env.storage().persistent().set(&key, &ids);
-    env.storage().persistent().extend_ttl(&key, 17_280, 17_280 * 30);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, 17_280, 17_280 * 30);
 }
 
 fn require_no_active_fill(env: &Env, trade_id: u64, buyer: &Address) -> Result<(), ContractError> {
@@ -397,9 +399,10 @@ impl EscrowContract {
             .instance()
             .set(&DataKey::AllowedCategory(data), &true);
         // Dispute cooldown (issue #642) — set at initialization, default 3600s.
-        env.storage()
-            .instance()
-            .set(&DataKey::DisputeCooldownSecs, &DEFAULT_DISPUTE_COOLDOWN_SECS);
+        env.storage().instance().set(
+            &DataKey::DisputeCooldownSecs,
+            &DEFAULT_DISPUTE_COOLDOWN_SECS,
+        );
         // Per-listing amount cap (issue #636).
         env.storage()
             .instance()
@@ -1341,11 +1344,7 @@ impl EscrowContract {
                     DisputeResolution::Refund => sub.buyer.clone(),
                     DisputeResolution::Release => trade.seller.clone(),
                 };
-                token_client.transfer(
-                    &env.current_contract_address(),
-                    &recipient,
-                    &sub.amount,
-                );
+                token_client.transfer(&env.current_contract_address(), &recipient, &sub.amount);
 
                 match &resolution {
                     DisputeResolution::Refund => sub.refunded = true,
@@ -2108,7 +2107,10 @@ mod test {
         env.ledger().with_mut(|l| l.timestamp = 1_000_000 + 3_600);
         client.release_payment(&trade_id, &1);
         assert_eq!(client.get_trade(&trade_id).status, TradeStatus::Completed);
-        assert_eq!(TokenClient::new(&env, &token).balance(&seller), 500_0000000i128);
+        assert_eq!(
+            TokenClient::new(&env, &token).balance(&seller),
+            500_0000000i128
+        );
     }
 
     #[test]
@@ -3380,12 +3382,7 @@ mod test {
 
     // get_escrow_by_buyer (issue #860)
 
-    fn listing(
-        env: &Env,
-        client: &EscrowContractClient,
-        seller: &Address,
-        token: &Address,
-    ) -> u64 {
+    fn listing(env: &Env, client: &EscrowContractClient, seller: &Address, token: &Address) -> u64 {
         client.create_listing(
             seller,
             token,
@@ -3414,14 +3411,20 @@ mod test {
         assert_eq!(client.get_escrow_by_buyer(&buyer), vec![&env, first]);
 
         client.deposit_to_escrow(&buyer, &second, &100_0000000i128);
-        assert_eq!(client.get_escrow_by_buyer(&buyer), vec![&env, first, second]);
+        assert_eq!(
+            client.get_escrow_by_buyer(&buyer),
+            vec![&env, first, second]
+        );
         assert!(!client.get_escrow_by_buyer(&buyer).contains(unrelated));
 
         // Another buyer's deposits don't show up in this buyer's index.
         let other = Address::generate(&env);
         StellarAssetClient::new(&env, &token).mint(&other, &100_0000000i128);
         client.deposit_to_escrow(&other, &first, &100_0000000i128);
-        assert_eq!(client.get_escrow_by_buyer(&buyer), vec![&env, first, second]);
+        assert_eq!(
+            client.get_escrow_by_buyer(&buyer),
+            vec![&env, first, second]
+        );
         assert_eq!(client.get_escrow_by_buyer(&other), vec![&env, first]);
     }
 
@@ -3866,7 +3869,10 @@ mod fuzz {
         client.resolve_dispute(&trade_id, &DisputeResolution::Release);
 
         // Funds moved seller-ward; escrow drained; trade completed.
-        assert_eq!(token_client.balance(&seller), seller_before + 500_0000000i128);
+        assert_eq!(
+            token_client.balance(&seller),
+            seller_before + 500_0000000i128
+        );
         assert_eq!(
             token_client.balance(&client.address),
             contract_before - 500_0000000i128
