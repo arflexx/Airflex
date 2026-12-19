@@ -22,9 +22,10 @@ Please read this guide before opening issues or pull requests.
 10. [Smart Contract Guidelines](#smart-contract-guidelines)
 11. [Local Contract Builds](#local-contract-builds)
 12. [API Versioning Policy](#api-versioning-policy)
-13. [Reporting Bugs](#reporting-bugs)
-14. [Suggesting Features](#suggesting-features)
-15. [Security Vulnerabilities](#security-vulnerabilities)
+13. [Database Migrations](#database-migrations)
+14. [Reporting Bugs](#reporting-bugs)
+15. [Suggesting Features](#suggesting-features)
+16. [Security Vulnerabilities](#security-vulnerabilities)
 
 ---
 
@@ -429,6 +430,63 @@ between the server and all consumers (frontend, mobile, third-party integrations
 Server CI also checks the methods and paths mounted in `server/src/routes/index.ts`
 against `server/openapi.json`; update the route operations and regenerate the JSON
 whenever a route is added, removed, or moved.
+
+---
+
+## Database Migrations
+
+Server schema changes are plain `.sql` files applied by
+[`server/src/db/migrate.ts`](./server/src/db/migrate.ts). The runner records every
+applied file in the `schema_migrations` table, so a migration is never run twice.
+
+### Naming convention
+
+Migrations live in `server/migrations/` and are applied in **lexicographic order**,
+so the numeric prefix must be zero-padded and strictly increasing:
+
+```
+server/migrations/020_add_trade_dispute_reason.sql
+server/migrations/021_index_transactions_user_date.sql
+```
+
+- Use a three-digit sequence prefix followed by a short `snake_case` description.
+- Never rename or edit a migration that has already been merged — add a new one.
+- One logical change per file.
+
+### Writing up and down migrations
+
+The **up** migration is the `.sql` file itself. It runs inside a transaction, so it
+must not contain `BEGIN`/`COMMIT`; statements that cannot run in a transaction
+(`CREATE INDEX CONCURRENTLY`, …) are detected and run outside one automatically.
+
+```sql
+-- server/migrations/020_add_trade_dispute_reason.sql
+ALTER TABLE trades ADD COLUMN dispute_reason TEXT;
+```
+
+The **down** migration is optional: place a reverse script at
+`server/migrations/down/<same-filename>`. When present, `rollbackLastMigration()`
+runs it in the same transaction that deletes the `schema_migrations` record, so a
+failed down step leaves both the schema and the record untouched.
+
+```sql
+-- server/migrations/down/020_add_trade_dispute_reason.sql
+ALTER TABLE trades DROP COLUMN dispute_reason;
+```
+
+### Running migrations locally
+
+Set `DATABASE_URL` (see `server/.env.example`), then from `server/`:
+
+```bash
+npm run db:migrate            # apply all pending migrations
+npm run db:migrate:rollback   # roll back the most recent migration
+```
+
+Both commands are thin wrappers around `ts-node src/db/migrate.ts`. You can also call
+`runMigrations()` / `rollbackLastMigration()` programmatically — see
+[`server/src/db/migrate.ts`](./server/src/db/migrate.ts) for the `MigrateOptions`
+(`pool`, `migrationsDir`, `databaseUrl`) accepted by both.
 
 ---
 
