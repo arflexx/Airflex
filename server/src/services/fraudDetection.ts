@@ -32,6 +32,25 @@ export interface FlaggedAccount {
 }
 
 export interface FraudSignals { velocityExceeded?: boolean; deviceKnownFraud?: boolean; relatedAccounts?: number; }
+
+/**
+ * Deterministic, side-effect-free suspicious-activity score (0-100) derived
+ * from a user's fraud signals and flag count. Used by admin user detail.
+ */
+export function calculateRiskScore(input: {
+  flagCount?: number;
+  velocityExceeded?: boolean;
+  deviceKnownFraud?: boolean;
+  relatedAccounts?: number;
+}): number {
+  const flagCount = Math.max(0, Math.floor(input.flagCount ?? 0));
+  let score = Math.min(flagCount * 10, 60);
+  if (input.velocityExceeded) score += 15;
+  if (input.deviceKnownFraud) score += 25;
+  const related = Math.max(0, Math.floor(input.relatedAccounts ?? 0));
+  if (related > 1) score += Math.min((related - 1) * 5, 20);
+  return Math.max(0, Math.min(100, score));
+}
 /** Deterministic, side-effect-free decision used by request handlers and tests. */
 export function evaluateFraudSignals(signals: FraudSignals): { blocked: boolean; reasons: string[] } {
   const reasons: string[] = [];

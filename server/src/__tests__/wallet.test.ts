@@ -128,4 +128,22 @@ describe("Wallet routes", () => {
 
     expect(res.status).toBe(400);
   });
+
+  it("POST /wallet/withdraw rejects an amount below the minimum (400)", async () => {
+    if (!dbAvailable) return;
+
+    const res = await request(app)
+      .post("/api/v1/wallet/withdraw")
+      .set("Authorization", `Bearer ${userWithWalletToken}`)
+      .set("Idempotency-Key", uuidv4())
+      .send({
+        amount: 50,
+        bank_code: "058",
+        account_number: "0123456789",
+        account_name: "Test User",
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("Amount below minimum.");
+  });
 });

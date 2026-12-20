@@ -16,8 +16,8 @@ import logger from "../utils/logger";
  *    (issue #618), formatted consistently regardless of environment:
  *      - an explicit `err.code` (e.g. from a typed error like
  *        `VerificationError`/`VelocityError`) is passed through as-is;
- *      - otherwise 5xx errors fall back to "INTERNAL_ERROR" and 4xx errors
- *        fall back to "UNKNOWN_ERROR".
+ *      - otherwise 5xx errors fall back to "INTERNAL_ERROR", 400 errors to
+ *        "VALIDATION_ERROR", and other 4xx errors to "UNKNOWN_ERROR".
  */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function errorHandler(
@@ -37,7 +37,13 @@ export function errorHandler(
 
   const errMeta = err as Error & { status?: number; statusCode?: number; code?: string };
   const status = errMeta.status ?? errMeta.statusCode ?? 500;
-  const code = errMeta.code ?? (status >= 500 ? "INTERNAL_ERROR" : "UNKNOWN_ERROR");
+  const code =
+    errMeta.code ??
+    (status >= 500
+      ? "INTERNAL_ERROR"
+      : status === 400
+        ? "VALIDATION_ERROR"
+        : "UNKNOWN_ERROR");
 
   if (process.env["NODE_ENV"] === "production") {
     res.status(status).json({

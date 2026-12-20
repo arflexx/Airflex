@@ -9,6 +9,19 @@ import { ZodSchema, ZodError } from "zod";
 export interface ValidationErrorItem {
   field: string;
   message: string;
+  code: string;
+}
+
+/**
+ * Maps a Zod issue code to a machine-readable error code (issue #840).
+ * Missing required fields get "MISSING_FIELD"; every other schema violation
+ * falls back to "VALIDATION_ERROR".
+ */
+export function issueCode(issue: { code: string; message?: string }): string {
+  if (issue.code === "invalid_type" && /received undefined/i.test(issue.message ?? "")) {
+    return "MISSING_FIELD";
+  }
+  return "VALIDATION_ERROR";
 }
 
 /**
@@ -54,6 +67,7 @@ export function validate<T>(
     const errors = formatErrors(result.error);
     res.status(statusCode).json({
       error: "Validation failed",
+      code: "VALIDATION_ERROR",
       errors,
     });
   };
@@ -78,12 +92,14 @@ export function formatErrors(error: ZodError): ValidationErrorItem[] {
         items.push({
           field: String(key),
           message: `Unrecognized key in body: '${key}'`,
+          code: "VALIDATION_ERROR",
         });
       }
     } else {
       items.push({
         field: issue.path.length > 0 ? issue.path.join(".") : "_body",
         message: issue.message,
+        code: issueCode(issue),
       });
     }
   }

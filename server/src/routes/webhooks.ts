@@ -27,6 +27,18 @@ async function persistAndEnqueue(event: PaystackWebhookEvent): Promise<void> {
 }
 
 /**
+ * Constant-time comparison of a Paystack signature header against the
+ * HMAC-SHA512 of the raw request body (issue #839).
+ */
+export function signatureMatches(
+  rawBody: Buffer | string | undefined,
+  signature: string | undefined,
+  secret: string | undefined
+): boolean {
+  return verifyPaystackSignature(rawBody, signature, secret);
+}
+
+/**
  * `POST /api/v1/webhooks/paystack`
  *
  * Validates the signature, persists the raw payload, enqueues async processing,
@@ -43,7 +55,12 @@ router.post("/paystack", (req: Request, res: Response) => {
   const signature = req.header("x-paystack-signature");
   const raw = (req as Request & { rawBody?: Buffer }).rawBody;
 
-  if (!signature || !raw || !verifyPaystackSignature(raw, signature, secret)) {
+  if (!signature) {
+    res.status(401).json({ error: "Missing x-paystack-signature header" });
+    return;
+  }
+
+  if (!signatureMatches(raw, signature, secret)) {
     res.status(401).json({ error: "Invalid signature" });
     return;
   }

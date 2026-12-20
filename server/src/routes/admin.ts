@@ -42,7 +42,11 @@ import {
   type UpdateKycStatusInput,
 } from "../schemas";
 import type { TradeOffer } from "../types/trade";
-import { FraudDetectionService, type FraudFlagStatus } from "../services/fraudDetection";
+import {
+  FraudDetectionService,
+  calculateRiskScore,
+  type FraudFlagStatus,
+} from "../services/fraudDetection";
 import type { AuthenticatedRequest } from "../middleware/authenticate";
 import {
   auditActor,
@@ -488,6 +492,15 @@ router.get(
       .digest("hex")
       .slice(0, 8);
 
+    const { rows: flagRows } = await pool.query<{ flag_count: number }>(
+      `SELECT COUNT(*)::int AS flag_count
+       FROM fraud_flags
+       WHERE user_id = $1`,
+      [user.id]
+    );
+    const flagCount = flagRows[0]?.flag_count ?? 0;
+    const riskScore = calculateRiskScore({ flagCount });
+
     res.status(200).json({
       data: {
         id: user.id,
@@ -499,6 +512,8 @@ router.get(
         balance: user.balance,
         tradeCount: tradeHistory.length,
         tradeHistory,
+        riskScore,
+        flagCount,
       },
     });
   }
