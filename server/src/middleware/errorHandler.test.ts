@@ -51,7 +51,7 @@ describe("errorHandler", () => {
 
     const app = express();
     app.get("/error", (req, res, next) => {
-      const err = new Error("Custom error") as Error & { code: string };
+      const err = new Error("Custom error") as Error & { code: string; status: number };
       err.code = "CUSTOM_ERROR";
       err.status = 400;
       next(err);

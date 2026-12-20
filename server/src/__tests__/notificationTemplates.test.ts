@@ -26,6 +26,7 @@ const FULL_PAYLOADS: Record<NotificationTemplateKey, TemplatePayload> = {
   DATA_EXPORT_READY: { days: 7 },
   KYC_DOCUMENT_EXPIRING: { expiryDate: "2026-12-31" },
   KYC_ADMIN_SUMMARY: { count: 4 },
+  TRADE_SELLER_CANCELLED: { tradeId: "trd_123" },
 };
 
 const TEMPLATE_KEYS = Object.keys(NOTIFICATION_TEMPLATES) as NotificationTemplateKey[];
@@ -57,6 +58,9 @@ const EXPECTED_SMS: Record<NotificationTemplateKey, string> = {
     "AirFlex: Your KYC document expires on 2026-12-31. Please renew it in the app to keep your account active.",
   KYC_ADMIN_SUMMARY:
     "AirFlex admin: 4 KYC document(s) are expired or expiring soon. Review the affected accounts.",
+  TRADE_SELLER_CANCELLED:
+    "AirFlex: The seller has cancelled trade trd_123. " +
+    "Any locked funds will be refunded to your wallet. We're sorry for the inconvenience.",
 };
 
 // ---------------------------------------------------------------------------

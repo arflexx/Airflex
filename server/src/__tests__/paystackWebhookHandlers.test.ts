@@ -521,15 +521,15 @@ describe("Paystack webhooks (integration)", () => {
     });
 
     describe("signatureMatches", () => {
-      it("is true only for identical strings", () => {
-        const sig = sign("payload");
-        expect(signatureMatches(sig, sig)).toBe(true);
-        expect(signatureMatches(sig, sign("other"))).toBe(false);
+      it("is true only for the HMAC of the same body and secret", () => {
+        expect(signatureMatches("payload", sign("payload"), SECRET)).toBe(true);
+        expect(signatureMatches("payload", sign("other"), SECRET)).toBe(false);
+        expect(signatureMatches("payload", sign("payload", "other-secret"), SECRET)).toBe(false);
       });
 
       it("returns false (instead of throwing) on a length mismatch", () => {
-        expect(() => signatureMatches(sign("payload"), "short")).not.toThrow();
-        expect(signatureMatches(sign("payload"), "short")).toBe(false);
+        expect(() => signatureMatches("payload", "short", SECRET)).not.toThrow();
+        expect(signatureMatches("payload", "short", SECRET)).toBe(false);
       });
     });
   });
