@@ -556,9 +556,7 @@ impl MarketplaceContract {
         env.storage()
             .instance()
             .set(&DataKey::ListingCounter, &0u64);
-        env.storage()
-            .instance()
-            .set(&DataKey::TradeCounter, &0u64);
+        env.storage().instance().set(&DataKey::TradeCounter, &0u64);
         env.storage()
             .instance()
             .set(&DataKey::AllowedTokens, &Vec::<Address>::new(&env));
@@ -2527,7 +2525,10 @@ mod test {
         client.cancel_listing(&seller, &listing_id);
         assert_eq!(listing_cancelled_events(&env, &client.address), 1);
 
-        assert_eq!(client.get_listing(&listing_id).status, ListingStatus::Cancelled);
+        assert_eq!(
+            client.get_listing(&listing_id).status,
+            ListingStatus::Cancelled
+        );
         assert_eq!(client.get_active_listing_count(&seller), 0);
     }
 
@@ -2539,7 +2540,10 @@ mod test {
         client.cancel_listing(&admin, &listing_id);
         assert_eq!(listing_cancelled_events(&env, &client.address), 1);
 
-        assert_eq!(client.get_listing(&listing_id).status, ListingStatus::Cancelled);
+        assert_eq!(
+            client.get_listing(&listing_id).status,
+            ListingStatus::Cancelled
+        );
         assert_eq!(client.get_active_listing_count(&seller), 0);
     }
 
@@ -2936,12 +2940,7 @@ mod test {
     // Issue #869 — get_listings_by_token
     // -----------------------------------------------------------------------
 
-    fn create_n(
-        env: &Env,
-        client: &MarketplaceContractClient<'static>,
-        token: &Address,
-        n: u32,
-    ) {
+    fn create_n(env: &Env, client: &MarketplaceContractClient<'static>, token: &Address, n: u32) {
         for _ in 0..n {
             let seller = Address::generate(env);
             client.create_listing(

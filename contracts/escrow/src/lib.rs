@@ -2794,8 +2794,7 @@ mod test {
     #[cfg(debug_assertions)]
     #[should_panic(expected = "filled_amount exceeds total_amount")]
     fn test_check_invariants_triggers_on_seed_overfill() {
-        let seed: &[u8] =
-            include_bytes!("../../fuzz/corpus/escrow_arithmetic/seed_overfill");
+        let seed: &[u8] = include_bytes!("../../fuzz/corpus/escrow_arithmetic/seed_overfill");
         let mut total_bytes = [0u8; 16];
         total_bytes.copy_from_slice(&seed[..16]);
         let total = i128::from_le_bytes(total_bytes);
