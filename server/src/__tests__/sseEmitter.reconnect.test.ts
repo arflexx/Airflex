@@ -1,168 +1,207 @@
 /**
  * sseEmitter.reconnect.test.ts
  *
- * Integration tests verifying that a reconnecting SSE client receives exactly the
- * missed events per user using Last-Event-ID, backed by Redis / buffer with TTL (issue #619).
+ * Unit tests for SSE reconnection and Last-Event-ID replay (issue #817).
+ *
+ * Covers:
+ *  - Missed events are replayed to a reconnecting client from Last-Event-ID.
+ *  - Events older than the 5-minute TTL are dropped during replay.
+ *  - The ring buffer caps at 100 events per channel; oldest events are evicted.
+ *  - Clients with an unknown / expired Last-Event-ID receive no replay.
+ *  - Clients with no Last-Event-ID receive no replay.
+ *  - Only events belonging to the reconnecting user's channel are replayed.
  */
 
-import express from "express";
-import http from "http";
-import type { AddressInfo } from "net";
-import { SseEmitter } from "../services/sseEmitter";
+import { SseEmitter, DEFAULT_MAX_USER_EVENTS, SSE_EVENT_TTL_SECONDS } from "../services/sseEmitter";
+import type { Response } from "express";
 
-describe("SSE connection state and replay on reconnect (issue #619)", () => {
-  let server: http.Server;
-  let port: number;
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
 
-  beforeAll(async () => {
-    const app = express();
-    app.get("/events", (req, res) => {
-      // Mirrors routes/events.ts: sets retry field and delegates to SseEmitter
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache, no-transform");
-      res.setHeader("Connection", "keep-alive");
-      res.flushHeaders();
-      res.write("retry: 3000\n\n");
+/** Creates a minimal mock Express Response that records what was written. */
+function makeMockRes(): Response & { written: string[] } {
+  const written: string[] = [];
+  return {
+    written,
+    headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    writableLength: 0,
+    setHeader: jest.fn(),
+    flushHeaders: jest.fn(),
+    write: jest.fn((chunk: string) => {
+      written.push(chunk);
+      return true;
+    }),
+    end: jest.fn(),
+    on: jest.fn(),
+    flush: jest.fn(),
+  } as unknown as Response & { written: string[] };
+}
 
-      SseEmitter.addClient(String(req.query["user"]), res, req.header("last-event-id"));
-    });
+/** Extracts SSE `id:` values from a mock res's written output. */
+function extractIds(written: string[]): number[] {
+  return written
+    .filter((line) => /^id: \d+/.test(line))
+    .map((line) => parseInt(line.replace("id: ", "").trim(), 10));
+}
 
-    server = http.createServer(app);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    port = (server.address() as AddressInfo).port;
-  });
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
 
-  afterAll(async () => {
-    SseEmitter.reset();
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  });
+jest.mock("../services/cache", () => ({
+  cache: {
+    set: jest.fn().mockResolvedValue(undefined),
+    get: jest.fn().mockResolvedValue(null),
+    ping: jest.fn().mockResolvedValue(true),
+  },
+}));
 
-  beforeEach(() => {
-    SseEmitter.reset();
-  });
+beforeEach(() => {
+  SseEmitter.reset();
+});
 
-  function connectClient(userId: string, lastEventId?: string) {
-    const events: Array<{ id?: string; event: string; data: Record<string, unknown> }> = [];
-    let buffer = "";
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
 
-    const headers: Record<string, string> = {};
-    if (lastEventId !== undefined) {
-      headers["Last-Event-ID"] = lastEventId;
+describe("SSE ring buffer cap (issue #817)", () => {
+  it(`retains at most ${DEFAULT_MAX_USER_EVENTS} events per channel`, () => {
+    expect(DEFAULT_MAX_USER_EVENTS).toBe(100);
+
+    // Emit 110 events to user A — only the last 100 should survive.
+    for (let i = 0; i < 110; i++) {
+      SseEmitter.emit(["user-a"], { type: "ping", seq: i });
     }
 
-    let req: http.ClientRequest;
+    // Connect a fresh client asking to replay from event 0 (all events).
+    const res = makeMockRes();
+    SseEmitter.addClient("user-a", res, "0");
 
-    const connectedPromise = new Promise<{
-      events: typeof events;
-      close: () => void;
-      waitFor: (predicate: (e: (typeof events)[0]) => boolean) => Promise<(typeof events)[0]>;
-    }>((resolve, reject) => {
-      req = http.get(
-        {
-          host: "127.0.0.1",
-          port,
-          path: `/events?user=${encodeURIComponent(userId)}`,
-          headers,
-          agent: false,
-        },
-        (res) => {
-          res.setEncoding("utf8");
-          res.on("data", (chunk: string) => {
-            buffer += chunk;
-            const parts = buffer.split("\n\n");
-            buffer = parts.pop() ?? "";
+    const replayed = extractIds(res.written);
+    // Should have replayed exactly 100 events (IDs 11–110).
+    expect(replayed.length).toBe(100);
+    expect(Math.min(...replayed)).toBe(11);
+    expect(Math.max(...replayed)).toBe(110);
+  });
+});
 
-            for (const part of parts) {
-              if (part.startsWith(":") || part.startsWith("retry:")) continue;
-              let id: string | undefined;
-              let event = "message";
-              let data = {};
+describe("SSE Last-Event-ID replay (issue #817)", () => {
+  it("replays only events after the given Last-Event-ID", () => {
+    // Emit 5 events.
+    for (let i = 0; i < 5; i++) {
+      SseEmitter.emit(["user-b"], { type: "update", seq: i });
+    }
 
-              for (const line of part.split("\n")) {
-                if (line.startsWith("id: ")) id = line.slice(4).trim();
-                else if (line.startsWith("event: ")) event = line.slice(7).trim();
-                else if (line.startsWith("data: ")) {
-                  try {
-                    data = JSON.parse(line.slice(6));
-                  } catch {}
-                }
-              }
-              events.push({ id, event, data });
-            }
-          });
+    // Reconnect claiming to have seen event 3.
+    const res = makeMockRes();
+    SseEmitter.addClient("user-b", res, "3");
 
-          const interval = setInterval(() => {
-            if (events.some((e) => e.event === "connected")) {
-              clearInterval(interval);
-              resolve({
-                events,
-                close: () => req.destroy(),
-                waitFor: (predicate) => {
-                  return new Promise((resWait, rejWait) => {
-                    const timer = setTimeout(
-                      () => rejWait(new Error(`Timed out waiting for event; got: ${JSON.stringify(events)}`)),
-                      2000
-                    );
-                    const check = setInterval(() => {
-                      const match = events.find(predicate);
-                      if (match) {
-                        clearTimeout(timer);
-                        clearInterval(check);
-                        resWait(match);
-                      }
-                    }, 50);
-                  });
-                },
-              });
-            }
-          }, 20);
-        }
-      );
-      req.on("error", reject);
-    });
+    const replayed = extractIds(res.written);
+    // Should replay events 4 and 5 only.
+    expect(replayed).toEqual([4, 5]);
+  });
 
-    return connectedPromise;
-  }
+  it("replays all buffered events when Last-Event-ID is 0", () => {
+    for (let i = 0; i < 3; i++) {
+      SseEmitter.emit(["user-c"], { type: "update", seq: i });
+    }
 
-  it("replays exactly missed events since Last-Event-ID with per-user incremented IDs", async () => {
-    // 1. Initial connection
-    const client1 = await connectClient("alice");
-    SseEmitter.emit(["alice"], { type: "trade_created", tradeId: "1" });
-    const ev1 = await client1.waitFor((e) => e.event === "trade_created");
-    expect(ev1.id).toBe("1");
+    const res = makeMockRes();
+    SseEmitter.addClient("user-c", res, "0");
 
-    // 2. Client disconnects
-    client1.close();
-    await new Promise((r) => setTimeout(r, 100));
+    const replayed = extractIds(res.written);
+    expect(replayed).toEqual([1, 2, 3]);
+  });
 
-    // 3. Events fired while disconnected
-    SseEmitter.emit(["alice"], { type: "trade_updated", tradeId: "1", status: "locked" });
-    SseEmitter.emit(["bob"], { type: "bob_event", note: "not for alice" });
-    SseEmitter.emit(["alice"], { type: "trade_completed", tradeId: "1" });
+  it("replays nothing when Last-Event-ID is the latest event ID", () => {
+    SseEmitter.emit(["user-d"], { type: "ping" });
+    SseEmitter.emit(["user-d"], { type: "ping" });
 
-    // 4. Client reconnects with Last-Event-ID: 1
-    const client2 = await connectClient("alice", "1");
-    await client2.waitFor((e) => e.event === "trade_completed");
+    const res = makeMockRes();
+    SseEmitter.addClient("user-d", res, "2");
 
-    // Filter out handshake 'connected' event
-    const identified = client2.events.filter((e) => e.id !== undefined);
-    expect(identified.map((e) => [e.id, e.event])).toEqual([
-      ["2", "trade_updated"],
-      ["3", "trade_completed"],
-    ]);
+    const replayed = extractIds(res.written);
+    expect(replayed).toHaveLength(0);
+  });
+});
 
-    // Live delivery resumes after replay
-    SseEmitter.emit(["alice"], { type: "trade_rated", rating: 5 });
-    await client2.waitFor((e) => e.event === "trade_rated");
+describe("SSE graceful fallback (issue #817)", () => {
+  it("sends no replay when Last-Event-ID is absent", () => {
+    SseEmitter.emit(["user-e"], { type: "ping" });
 
-    const allIdentified = client2.events.filter((e) => e.id !== undefined);
-    expect(allIdentified.map((e) => [e.id, e.event])).toEqual([
-      ["2", "trade_updated"],
-      ["3", "trade_completed"],
-      ["4", "trade_rated"],
-    ]);
+    const res = makeMockRes();
+    SseEmitter.addClient("user-e", res); // no lastSeenEventId
 
-    client2.close();
+    const replayed = extractIds(res.written);
+    expect(replayed).toHaveLength(0);
+  });
+
+  it("sends no replay when Last-Event-ID is non-numeric", () => {
+    SseEmitter.emit(["user-f"], { type: "ping" });
+
+    const res = makeMockRes();
+    SseEmitter.addClient("user-f", res, "not-a-number");
+
+    const replayed = extractIds(res.written);
+    expect(replayed).toHaveLength(0);
+  });
+
+  it("sends no replay when Last-Event-ID is higher than any buffered event (expired/unknown)", () => {
+    SseEmitter.emit(["user-g"], { type: "ping" });
+
+    const res = makeMockRes();
+    SseEmitter.addClient("user-g", res, "9999");
+
+    const replayed = extractIds(res.written);
+    expect(replayed).toHaveLength(0);
+  });
+});
+
+describe("SSE cross-channel isolation (issue #817)", () => {
+  it("does not replay another user's events to a reconnecting client", () => {
+    // Emit to user-h and user-i separately.
+    SseEmitter.emit(["user-h"], { type: "h-event" });
+    SseEmitter.emit(["user-h"], { type: "h-event" });
+    SseEmitter.emit(["user-i"], { type: "i-event" });
+
+    // user-i reconnects from event 0.
+    const res = makeMockRes();
+    SseEmitter.addClient("user-i", res, "0");
+
+    const replayed = extractIds(res.written);
+    // user-i has only 1 event (ID 3 in the global counter but stored under user-i).
+    expect(replayed).toHaveLength(1);
+
+    // The written data should contain only user-i's event type.
+    const dataLines = res.written.filter((l) => l.startsWith("data:"));
+    expect(dataLines.every((l) => l.includes("i-event"))).toBe(true);
+  });
+});
+
+describe("SSE TTL eviction (issue #817)", () => {
+  it("drops events older than SSE_EVENT_TTL_SECONDS during replay", () => {
+    const originalNow = Date.now;
+
+    // Emit an event that will appear old.
+    const oldTimestamp = Date.now() - (SSE_EVENT_TTL_SECONDS + 1) * 1000;
+    Date.now = jest.fn().mockReturnValue(oldTimestamp);
+    SseEmitter.emit(["user-j"], { type: "old-event" });
+
+    // Restore time and emit a fresh event.
+    Date.now = originalNow;
+    SseEmitter.emit(["user-j"], { type: "fresh-event" });
+
+    const res = makeMockRes();
+    SseEmitter.addClient("user-j", res, "0");
+
+    const dataLines = res.written.filter((l) => l.startsWith("data:"));
+    // The old event should have been evicted; only the fresh event replays.
+    expect(dataLines.some((l) => l.includes("old-event"))).toBe(false);
+    expect(dataLines.some((l) => l.includes("fresh-event"))).toBe(true);
+
+    Date.now = originalNow;
   });
 });

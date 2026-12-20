@@ -13,8 +13,50 @@
  */
 
 import logger from "../utils/logger";
+import pool from "../db";
 
 export const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+// ---------------------------------------------------------------------------
+// Idempotency key retention (issue #828)
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns the withdrawal idempotency key retention window in days.
+ * Reads WITHDRAWAL_IDEMPOTENCY_KEY_RETENTION_DAYS from the environment;
+ * falls back to 30 days when unset or non-positive.
+ */
+export function getIdempotencyKeyRetentionDays(): number {
+  const raw = process.env["WITHDRAWAL_IDEMPOTENCY_KEY_RETENTION_DAYS"];
+  if (!raw?.trim()) return 30;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 30;
+}
+
+/**
+ * Deletes withdrawal idempotency keys older than the configured retention
+ * window. The parameterised cutoff date prevents SQL injection and allows
+ * the query planner to use the `idx_withdrawal_idempotency_keys_created`
+ * index from migration 011.
+ *
+ * @returns number of rows deleted
+ */
+export async function purgeExpiredIdempotencyKeys(): Promise<number> {
+  const retentionDays = getIdempotencyKeyRetentionDays();
+  const cutoff = new Date(Date.now() - retentionDays * ONE_DAY_MS);
+
+  const result = await pool.query(
+    `DELETE FROM withdrawal_idempotency_keys WHERE created_at < $1`,
+    [cutoff]
+  );
+
+  const deleted = result.rowCount ?? 0;
+  logger.info(
+    { deleted, retentionDays, cutoff: cutoff.toISOString() },
+    "[cron] Idempotency key cleanup completed"
+  );
+  return deleted;
+}
 
 /** Delay before the first run, so startup isn't competing with maintenance. */
 const INITIAL_DELAY_MS = 60_000;
@@ -61,4 +103,17 @@ export function schedule(task: ScheduledTask): void {
 export function stopAllScheduledTasks(): void {
   for (const timer of timers) clearTimeout(timer);
   timers.length = 0;
+}
+
+// ---------------------------------------------------------------------------
+// Register the idempotency key cleanup as a daily job (issue #828).
+// Called from server startup (src/index.ts or wherever cron is initialised).
+// ---------------------------------------------------------------------------
+
+export function scheduleIdempotencyKeyCleanup(): void {
+  schedule({
+    name: "withdrawal-idempotency-key-cleanup",
+    intervalMs: ONE_DAY_MS,
+    run: purgeExpiredIdempotencyKeys,
+  });
 }

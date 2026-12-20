@@ -19,6 +19,12 @@ export interface AuthPayload {
    * can invalidate outstanding tokens before their natural expiry.
    */
   tokenVersion?: number;
+  /**
+   * JWT ID — unique identifier for the token (issue #826). Used to check
+   * per-token revocation in the token_revocation table so individual tokens
+   * can be invalidated without bumping token_version for all sessions.
+   */
+  jti?: string;
 }
 
 /** Extends Express's Request so downstream handlers get req.user typed */
@@ -41,11 +47,6 @@ function getJwtIssuer(): string {
  */
 function getJwtAudience(): string {
   return process.env["JWT_AUDIENCE"] ?? "airflex-client";
-}
-
-/** Extends Express's Request so downstream handlers get req.user typed */
-export interface AuthenticatedRequest extends Request {
-  user: AuthPayload;
 }
 
 /**
@@ -71,12 +72,31 @@ async function isTokenVersionCurrent(payload: AuthPayload): Promise<boolean> {
 }
 
 /**
+ * Returns true when the token's `jti` is present in the token_revocation
+ * table (issue #826). A missing jti is not treated as revoked — tokens issued
+ * before jti support was added continue to work via the tokenVersion check.
+ *
+ * Fails closed on DB errors: a lookup failure is treated as revoked so a
+ * database blip cannot be exploited to bypass revocation.
+ */
+async function isJtiRevoked(jti: string): Promise<boolean> {
+  const { rows } = await pool.query<{ jti: string }>(
+    `SELECT jti FROM token_revocation WHERE jti = $1 LIMIT 1`,
+    [jti]
+  );
+  return rows.length > 0;
+}
+
+/**
  * Middleware that validates a Bearer JWT in the Authorization header.
  * Attaches the decoded payload to `req.user` on success.
  *
- * Also checks that the token's `tokenVersion` still matches the user's
- * current `token_version` in the database, so a token can be revoked (via
- * POST /api/v1/auth/revoke) before its natural 7-day expiry.
+ * Checks (in order):
+ *  1. JWT signature, expiry, issuer, and audience.
+ *  2. Per-token `jti` revocation table lookup (issue #826) — rejects if the
+ *     token's jti has been explicitly revoked.
+ *  3. `tokenVersion` match against the user's current DB version — rejects if
+ *     the user has rotated their session (POST /api/v1/auth/revoke).
  */
 export async function authenticate(
   req: Request,
@@ -105,6 +125,16 @@ export async function authenticate(
   }
 
   try {
+    // Check per-token jti revocation first (issue #826).
+    if (payload.jti) {
+      const revoked = await isJtiRevoked(payload.jti);
+      if (revoked) {
+        res.status(401).json({ error: "Token has been revoked" });
+        return;
+      }
+    }
+
+    // Fall back to tokenVersion check for sessions without a jti.
     if (!(await isTokenVersionCurrent(payload))) {
       res.status(401).json({ error: "Token has been revoked" });
       return;

@@ -248,6 +248,7 @@ describe("authenticate — expired token", () => {
 describe("authenticate — revoked token", () => {
   it("returns 401 when the DB token_version is ahead of the token's version", async () => {
     // Token carries version 1 but DB has been bumped to 2 (POST /auth/revoke was called).
+    // jti check passes (no jti in token), token_version check fires.
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 2 }] });
 
     const token = makeToken(); // tokenVersion: 1
@@ -260,5 +261,69 @@ describe("authenticate — revoked token", () => {
     expect(next).not.toHaveBeenCalled();
     expect(status).toHaveBeenCalledWith(401);
     expect(json).toHaveBeenCalledWith({ error: "Token has been revoked" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 9. jti revocation check (issue #826)
+// ---------------------------------------------------------------------------
+
+describe("authenticate — jti revocation (issue #826)", () => {
+  it("returns 401 when the token jti is in the token_revocation table", async () => {
+    // DB returns a row for the jti (revoked) → no token_version check needed.
+    mockQuery.mockResolvedValueOnce({ rows: [{ jti: "test-jti-123" }] });
+
+    const token = jwt.sign(
+      { sub: "user-123", stellarPublicKey: "GPUB", tokenVersion: 1 },
+      JWT_SECRET,
+      { issuer: ISSUER, audience: AUDIENCE, expiresIn: "1h", jwtid: "test-jti-123" }
+    );
+
+    const req = makeReq(`Bearer ${token}`);
+    const { res, status, json } = makeRes();
+    const next: NextFunction = jest.fn();
+
+    await authenticate(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(401);
+    expect(json).toHaveBeenCalledWith({ error: "Token has been revoked" });
+  });
+
+  it("calls next() when the jti is NOT in the revocation table and version matches", async () => {
+    // First query: jti check returns empty (not revoked).
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    // Second query: token_version matches.
+    mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
+
+    const token = jwt.sign(
+      { sub: "user-123", stellarPublicKey: "GPUB", tokenVersion: 1 },
+      JWT_SECRET,
+      { issuer: ISSUER, audience: AUDIENCE, expiresIn: "1h", jwtid: "fresh-jti-456" }
+    );
+
+    const req = makeReq(`Bearer ${token}`);
+    const { res } = makeRes();
+    const next: NextFunction = jest.fn();
+
+    await authenticate(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips jti lookup when token has no jti and falls through to version check", async () => {
+    // Only the token_version query should be called — no jti in token.
+    mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
+
+    const token = makeToken(); // no jwtid option — no jti claim
+    const req = makeReq(`Bearer ${token}`);
+    const { res } = makeRes();
+    const next: NextFunction = jest.fn();
+
+    await authenticate(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    // Only one DB query (token_version), not two.
+    expect(mockQuery).toHaveBeenCalledTimes(1);
   });
 });

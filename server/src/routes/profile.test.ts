@@ -54,6 +54,7 @@ describe("GET /api/v1/profile", () => {
           stellar_public_key: "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
           kyc_status: "verified",
           referral_code: "AIR77REF",
+          display_handle: "@airflex_trader",
         },
       ],
     });
@@ -74,10 +75,37 @@ describe("GET /api/v1/profile", () => {
     expect(typeof res.body.data.referralCode).toBe("string");
     expect(res.body.data.referralCode.length).toBeGreaterThan(0);
     expect(res.body.data.totalTradesCompleted).toBe(12);
+    // issue #829: display_handle present and non-null
+    expect(res.body.data.display_handle).toBe("@airflex_trader");
   });
 
-  it("returns 404 when user is not found in database", async () => {
-    // 0th query: authenticate's token-revocation check (token_version lookup).
+  it("returns display_handle as null when user has not set one", async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
+    mockQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          id: userId,
+          phone: "+2348012345678",
+          created_at: "2026-01-01T00:00:00.000Z",
+          stellar_public_key: null,
+          kyc_status: "unverified",
+          referral_code: "AIR88REF",
+          display_handle: null,
+        },
+      ],
+    });
+    mockQuery.mockResolvedValueOnce({ rows: [{ count: "0" }] });
+
+    const res = await request(app)
+      .get("/api/v1/profile")
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    // issue #829: display_handle is null when unset
+    expect(res.body.data.display_handle).toBeNull();
+  });
+
+  it("returns 404 when user is not found in database", async () => {    // 0th query: authenticate's token-revocation check (token_version lookup).
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
 
     // 1st query: users (not found)

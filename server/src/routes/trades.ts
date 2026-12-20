@@ -729,8 +729,83 @@ router.post(
   }))
 );
 
+// ---------------------------------------------------------------------------
+// POST /api/v1/trades/:id/cancel  (authenticated — seller only, issue #820)
+// ---------------------------------------------------------------------------
+
+/**
+ * Seller cancels an Active trade they own. If the trade is Locked the buyer's
+ * funds are still in escrow — the route still cancels the DB row and enqueues
+ * a buyer notification; a separate on-chain refund job handles the escrow.
+ */
 router.post(
-  "/:id/rate",
+  "/:id/cancel",
+  authenticate,
+  tracedStage("cancel", async (req, res) => {
+    const { id } = req.params;
+    const { sub: sellerId } = (req as unknown as AuthenticatedRequest).user;
+
+    const { rows: tradeRows } = await pool.query<TradeOffer>(
+      `SELECT * FROM trade_offers WHERE id = $1 LIMIT 1`,
+      [id]
+    );
+
+    if (!tradeRows.length) {
+      res.status(404).json({ error: "Trade offer not found", code: TradeErrorCode.TRADE_NOT_FOUND });
+      return;
+    }
+
+    const trade = tradeRows[0]!;
+
+    if (trade.seller_id !== sellerId) {
+      res.status(403).json({
+        error: "Only the seller can cancel this trade",
+        code: TradeErrorCode.TRADE_FORBIDDEN_DISPUTE,
+      });
+      return;
+    }
+
+    if (!["Active", "Locked"].includes(trade.status)) {
+      res.status(400).json({
+        error: `Only Active or Locked trades can be cancelled (current status: ${trade.status})`,
+        code: TradeErrorCode.TRADE_NOT_AVAILABLE,
+      });
+      return;
+    }
+
+    const { rows: updated } = await pool.query<TradeOffer>(
+      `UPDATE trade_offers
+       SET status = 'Cancelled', updated_at = NOW()
+       WHERE id = $1 AND status = ANY($2::text[])
+       RETURNING *`,
+      [id, ["Active", "Locked"]]
+    );
+
+    if (!updated.length) {
+      res.status(409).json({
+        error: "Trade status changed before cancellation could complete",
+        code: TradeErrorCode.TRADE_STATE_CONFLICT,
+      });
+      return;
+    }
+
+    await invalidateTradesListCache();
+
+    // Notify the buyer if one is present (Locked trade) — issue #820.
+    if (trade.buyer_id) {
+      void NotificationService.send(trade.buyer_id, "TRADE_SELLER_CANCELLED", {
+        tradeId: id!,
+      });
+    }
+
+    res.status(200).json({
+      message: "Trade cancelled.",
+      data: updated[0],
+    });
+  })
+);
+
+
   authenticate,
   validate(createRatingSchema),
   asyncHandler(async (req, res) => {
