@@ -706,6 +706,8 @@ router.post(
       });
       return;
     }
+    // Record the status the dispute moved the trade to on its stage span (issue #482).
+    setTradeAttributes({ status: updated[0]?.status });
 
     // Status changed — invalidate the marketplace listing cache (issue #76).
     await invalidateTradesListCache();
