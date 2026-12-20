@@ -175,8 +175,12 @@ describe("SSE cross-channel isolation (issue #817)", () => {
     // user-i has only 1 event (ID 3 in the global counter but stored under user-i).
     expect(replayed).toHaveLength(1);
 
-    // The written data should contain only user-i's event type.
-    const dataLines = res.written.filter((l) => l.startsWith("data:"));
+    // The replayed data should contain only user-i's event type. addClient
+    // also writes a "connected" confirmation (no id), which is not a replay.
+    const dataLines = res.written.filter(
+      (l) => l.startsWith("data:") && !l.includes('"type":"connected"')
+    );
+    expect(dataLines).toHaveLength(1);
     expect(dataLines.every((l) => l.includes("i-event"))).toBe(true);
   });
 });
