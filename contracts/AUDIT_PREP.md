@@ -150,7 +150,26 @@ Points for auditors:
 
 ---
 
-## 10. Fuzzing (Issue #644)
+## 10. Escrow Arithmetic Invariants
+
+`contracts/escrow/src/arithmetic.rs` is a pure, `soroban_sdk`-free module: every
+function is total (never panics, never wraps) for any input. The invariants
+below are the contract's arithmetic guarantees, each exercised by the
+`escrow_arithmetic` fuzz target (`contracts/fuzz/fuzz_targets/escrow_arithmetic.rs`)
+against the seeds in `contracts/fuzz/corpus/escrow_arithmetic/`.
+
+| Invariant | Rationale | Fuzz corpus seeds |
+|---|---|---|
+| `MIN_DEPOSIT_AMOUNT <= fill <= MAX_DEPOSIT_AMOUNT` (`is_fill_in_bounds`) | Rejects 1-stroop dust fills that would spam sub-escrow slots and fill counters (issue #506), and caps single-fill exposure a compromised signing key could lock. | `seed_deposit_bounds` |
+| `apply_fill` accepts only `fill > 0` and `fill <= total - filled`, returning `None` otherwise | Prevents overfill and negative fills; the remainder is computed with `checked_sub` so a corrupt `filled > total` state cannot wrap. | `seed_overfill`, `seed_full_fill`, `seed_split_fills_then_refund` |
+| `accumulate` uses `checked_add` and returns `None` on `i128` overflow | A trapping refund total would strand buyer funds in escrow; overflow is surfaced as `None` instead. | `seed_i128_max_total`, `seed_negative_total` |
+| `apply_refund` accepts only `0 <= refund <= filled` and subtracts with `checked_sub` | Refunds can never exceed what was recorded as filled, so a listing cannot be drained past its deposits. | `seed_refund_then_refill`, `seed_split_fills_then_refund` |
+| `deadline(start, window)` saturates at `u64::MAX` | `now + window` must not trap at the timestamp boundary. | `seed_timestamp_u64_max` |
+| `is_valid_expiry(now, expires_at)` requires `expires_at > now` and `expires_at <= deadline(now, MAX_EXPIRY_SECS)` | Listings cannot be created already expired or with an unbounded expiry window (30 days max). | `seed_expiry_past_window`, `seed_expiry_in_past`, `seed_timestamp_u64_max` |
+
+---
+
+## 11. Fuzzing (Issue #644)
 
 `contracts/fuzz` holds two cargo-fuzz targets, run for 60 seconds each in CI by
 `make fuzz`:

@@ -73,4 +73,41 @@ test.describe("Account deletion confirmation (Issue #343)", () => {
     // After phrase is typed and 5s countdown finishes, confirm button becomes enabled
     await expect(confirmBtn).toBeEnabled({ timeout: 7000 });
   });
+
+  test("confirms deletion in the modal and redirects to the home page", async ({ page }) => {
+    await page.goto("/profile");
+
+    const deleteBtn = page.getByRole("button", { name: "Delete account" });
+    await expect(deleteBtn).toBeVisible({ timeout: 10_000 });
+    await deleteBtn.click();
+
+    await expect(page.getByRole("heading", { name: /confirm account deletion/i })).toBeVisible();
+
+    const input = page.getByLabel(/confirmation phrase/i);
+    await input.fill("delete my account");
+
+    const confirmBtn = page.getByRole("button", { name: /confirm deletion/i });
+    await expect(confirmBtn).toBeEnabled({ timeout: 7000 });
+    await confirmBtn.click();
+
+    await expect(page.getByRole("alert")).toContainText(/account deletion scheduled/i);
+
+    await page.waitForURL((url) => url.pathname === "/", { timeout: 10_000 });
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test("cancelling the confirmation modal keeps the user on the profile page", async ({ page }) => {
+    await page.goto("/profile");
+
+    const deleteBtn = page.getByRole("button", { name: "Delete account" });
+    await expect(deleteBtn).toBeVisible({ timeout: 10_000 });
+    await deleteBtn.click();
+
+    await expect(page.getByRole("heading", { name: /confirm account deletion/i })).toBeVisible();
+
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    await expect(page.getByRole("heading", { name: /confirm account deletion/i })).toBeHidden();
+    await expect(page).toHaveURL(/\/profile$/);
+  });
 });
