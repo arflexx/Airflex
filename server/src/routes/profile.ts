@@ -154,6 +154,7 @@ router.get(
         stellarPublicKey:      user.stellar_public_key ?? "",
         kycStatus:             user.kyc_status ?? "unverified",
         referralCode:          user.referral_code ?? "",
+        displayHandle:         user.display_handle ?? "",
         virtualAccountNumber:  user.virtual_account_number ?? "",
         display_handle:        user.display_handle ?? null,
       },

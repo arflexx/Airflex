@@ -103,6 +103,50 @@ describe("Wallet routes", () => {
     expect(res.body.asset).toBe("XLM");
   });
 
+  it("GET /wallet returns a single-asset denomination breakdown (200)", async () => {
+    if (!dbAvailable) return;
+
+    const res = await request(app)
+      .get("/api/v1/wallet")
+      .set("Authorization", `Bearer ${userWithWalletToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.assets).toEqual([
+      { code: "XLM", amount: 1234.5, ngn_equivalent: expect.any(Number) },
+    ]);
+    expect(typeof res.body.total_ngn).toBe("number");
+    expect(res.body.total_ngn).toBe(res.body.assets[0].ngn_equivalent);
+  });
+
+  it("GET /wallet returns a multi-asset denomination breakdown (200)", async () => {
+    if (!dbAvailable) return;
+
+    const { getWalletBalance } = jest.requireMock("../services/stellar") as {
+      getWalletBalance: jest.Mock;
+    };
+    getWalletBalance.mockResolvedValueOnce("2500.0000000");
+
+    const res = await request(app)
+      .get("/api/v1/wallet")
+      .set("Authorization", `Bearer ${userWithWalletToken}`);
+
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body.assets)).toBe(true);
+    expect(res.body.assets.length).toBeGreaterThanOrEqual(1);
+    for (const asset of res.body.assets) {
+      expect(asset).toEqual({
+        code: expect.any(String),
+        amount: expect.any(Number),
+        ngn_equivalent: expect.any(Number),
+      });
+    }
+    const summed = res.body.assets.reduce(
+      (sum: number, a: { ngn_equivalent: number }) => sum + a.ngn_equivalent,
+      0
+    );
+    expect(res.body.total_ngn).toBeCloseTo(summed, 2);
+  });
+
   it("GET /wallet returns 404 when the wallet hasn't been provisioned yet", async () => {
     if (!dbAvailable) return;
 

@@ -235,6 +235,55 @@ describe("authenticate middleware — expired JWT", () => {
   });
 });
 
+describe("POST /api/v1/auth/logout — jti revocation", () => {
+  beforeEach(() => {
+    mockQuery.mockReset();
+  });
+
+  it("inserts the token jti into the revocation table and returns 204", async () => {
+    const token = makeJwt({ jti: "jti-logout-1" });
+    // 1st query: authenticate's token_version check
+    mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
+    // 2nd query: INSERT into revoked_tokens
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+
+    const res = await request(app)
+      .post("/api/v1/auth/logout")
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(res.status).toBe(204);
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringMatching(/INSERT INTO revoked_tokens/i),
+      expect.arrayContaining(["jti-logout-1"])
+    );
+  });
+
+  it("rejects subsequent requests using the same token with 401", async () => {
+    const token = makeJwt({ jti: "jti-logout-2" });
+    // 1st query: authenticate's token_version check
+    mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
+    // 2nd query: INSERT into revoked_tokens
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+
+    const logoutRes = await request(app)
+      .post("/api/v1/auth/logout")
+      .set("Authorization", `Bearer ${token}`);
+    expect(logoutRes.status).toBe(204);
+
+    // 3rd query: authenticate's token_version check
+    mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
+    // 4th query: revoked_tokens lookup finds the jti
+    mockQuery.mockResolvedValueOnce({ rows: [{ jti: "jti-logout-2" }] });
+
+    const probeRes = await request(app)
+      .get("/probe")
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(probeRes.status).toBe(401);
+    expect(probeRes.body.error).toMatch(/revoked/i);
+  });
+});
+
 describe("authenticate middleware — revoked JWT (token_version mismatch)", () => {
   beforeEach(() => mockQuery.mockReset());
 
