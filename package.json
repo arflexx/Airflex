@@ -27,7 +27,9 @@
       "path-to-regexp@<0.1.13": "0.1.13",
       "proxy-addr@<2.0.8": "2.0.8",
       "postcss@<8.5.18": "^8.5.18",
-      "source-map-js@<1.2.2": "^1.2.4"
+      "source-map-js@<1.2.2": "^1.2.4",
+      "brace-expansion@>=2.0.0 <2.1.6": "^2.1.8",
+      "cross-spawn@>=7.0.0 <7.1.1": "^7.1.2"
     }
   },
   "packageManager": "pnpm@10.28.0"
