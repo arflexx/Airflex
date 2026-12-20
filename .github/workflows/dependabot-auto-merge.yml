@@ -55,12 +55,30 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # `--auto` never merges immediately: GitHub waits until every required
+      # status check (branch protection on the base branch) has passed, and
+      # cancels the merge if any of them fail.
       - name: Enable auto-merge for patch update
         if: steps.meta.outputs.update-type == 'version-update:semver-patch'
         run: gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Leave a visible audit trail on the PR (only on first open, so re-syncs
+      # by Dependabot don't spam the thread).
+      - name: Comment that auto-merge was enabled
+        if: >-
+          steps.meta.outputs.update-type == 'version-update:semver-patch' &&
+          github.event.action == 'opened'
+        run: |
+          gh pr comment "$PR_URL" --body "Auto-merge enabled: this is a patch update (\`$DEPS\` $PREV → $NEW). It will be squash-merged automatically once all required CI checks pass."
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPS: ${{ steps.meta.outputs.dependency-names }}
+          PREV: ${{ steps.meta.outputs.previous-version }}
+          NEW: ${{ steps.meta.outputs.new-version }}
 
       # -----------------------------------------------------------------
       # 4. Label minor/major updates so maintainers know they need review

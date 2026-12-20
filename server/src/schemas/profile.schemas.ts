@@ -57,6 +57,25 @@ export const updateProfileSchema = profileUpdateSchema;
 export type ProfileUpdateInput = z.infer<typeof profileUpdateSchema>;
 
 /**
+ * Schema for the GET /profile response data object (issue #829).
+ * display_handle is nullable — users who have not set one receive null.
+ */
+export const profileResponseSchema = z.object({
+  id: z.string().uuid(),
+  maskedPhone: z.string(),
+  createdAt: z.string(),
+  role: z.string(),
+  totalTradesCompleted: z.number().int().nonnegative(),
+  stellarPublicKey: z.string(),
+  kycStatus: z.string(),
+  referralCode: z.string(),
+  virtualAccountNumber: z.string(),
+  display_handle: z.string().nullable(),
+});
+
+export type ProfileResponse = z.infer<typeof profileResponseSchema>;
+
+/**
  * Schemas for phone number change with OTP re-verification (issue #620 / #629).
  */
 export const requestPhoneChangeSchema = z.object({

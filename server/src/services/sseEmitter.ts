@@ -20,7 +20,7 @@ import { cache } from "./cache";
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
 /** Default number of recent events retained per user for Last-Event-ID replay. */
-export const DEFAULT_MAX_USER_EVENTS = 50;
+export const DEFAULT_MAX_USER_EVENTS = 100;
 
 /** TTL in seconds for buffered events in Redis (5 minutes). */
 export const SSE_EVENT_TTL_SECONDS = 300;

@@ -3,8 +3,10 @@ name: Trivy Security Scan
 # ---------------------------------------------------------------------------
 # Scope
 # ---------------------------------------------------------------------------
-# Repository filesystem only: declared dependencies, secrets and IaC
-# misconfigurations. Findings are reported to the Security tab, not enforced.
+# 1. Repository filesystem: declared dependencies, secrets and IaC
+#    misconfigurations. Findings are reported to the Security tab, not enforced.
+# 2. Frontend container image (frontend/Dockerfile): built and scanned for
+#    OS/library CVEs. CRITICAL and HIGH findings fail the workflow (#875).
 #
 # The server container image (server/Dockerfile) is built, scanned and enforced
 # by the image-scan job in server-ci.yml (issue #515). Do not scan it here too:
@@ -78,3 +80,79 @@ jobs:
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-filesystem
+
+  # -------------------------------------------------------------------------
+  # Build and scan the frontend (Next.js) image — enforced (#875)
+  # -------------------------------------------------------------------------
+  scan-frontend-image:
+    name: Trivy — Frontend Image Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      IMAGE: airflex-frontend:${{ github.sha }}
+      SARIF_FILE: trivy-frontend-results.sarif
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      # Loaded into the local Docker daemon for scanning; never pushed.
+      - name: Build frontend image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: frontend/Dockerfile
+          tags: ${{ env.IMAGE }}
+          pull: true
+          push: false
+          load: true
+          provenance: false
+          cache-from: type=gha,scope=frontend-image
+          cache-to: type=gha,scope=frontend-image,mode=max,ignore-error=true
+
+      # CRITICAL and HIGH CVEs fail the job; reviewed exceptions come from
+      # .trivyignore (shared with the server image scan).
+      - name: Scan frontend image with Trivy
+        id: trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          format: sarif
+          output: ${{ env.SARIF_FILE }}
+          exit-code: "1"
+          timeout: 5m
+
+      - name: Show blocking vulnerabilities
+        if: failure() && steps.trivy.outcome == 'failure'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          format: table
+          exit-code: "0"
+          skip-setup-trivy: true
+          cache: false
+
+      - name: Upload Trivy SARIF (frontend image)
+        if: always() && hashFiles('trivy-frontend-results.sarif') != ''
+        continue-on-error: ${{ github.event.pull_request.head.repo.fork == true }}
+        uses: github/codeql-action/upload-sarif@d2aacf54c2fbc910db8d7ec338fdb54ea48c692d # v3.39.4
+        with:
+          sarif_file: ${{ env.SARIF_FILE }}
+          category: trivy-frontend

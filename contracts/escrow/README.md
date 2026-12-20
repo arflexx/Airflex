@@ -103,13 +103,79 @@ use `fetchEscrowEvents` to cover a gap.
 
 ## Trade Status Lifecycle
 
+```mermaid
+stateDiagram-v2
+    [*] --> Open: create_listing
+    Open --> PartiallyFilled: deposit_to_escrow (filled < total)
+    Open --> Locked: deposit_to_escrow (filled == total)
+    PartiallyFilled --> PartiallyFilled: deposit_to_escrow (filled < total)
+    PartiallyFilled --> Locked: deposit_to_escrow (filled == total)
+    Open --> Cancelled: close_expired_listing (after expiry)
+    PartiallyFilled --> Completed: release_payment / release_by_timelock (all fills settled)
+    Locked --> Completed: release_payment / release_by_timelock (all fills settled)
+    Locked --> Disputed: flag_dispute
+    Disputed --> Completed: resolve_dispute(Release)
+    Disputed --> Cancelled: resolve_dispute(Refund)
+    Locked --> Cancelled: cancel_and_refund (admin)
+    PartiallyFilled --> Cancelled: cancel_and_refund (admin)
+    Locked --> Open: cancel_and_refund (buyer, filled == 0)
+    Locked --> PartiallyFilled: cancel_and_refund (buyer, 0 < filled < total)
+    PartiallyFilled --> Open: cancel_and_refund (buyer, filled == 0)
+    Completed --> [*]
+    Cancelled --> [*]
 ```
-Open → Locked → Completed
-          ↓          ↑
-       Disputed ──────┘
-          ↓
-       Cancelled
+
+## Escrow Sequence (create → fund → release / dispute / refund)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Seller
+    actor Buyer
+    participant Escrow as Escrow Contract
+    participant Token as Token (SAC)
+    participant Oracle as AirFlex Oracle (admin)
+
+    Seller->>Escrow: create_listing(seller, asset_type, amount, expires_at)
+    Escrow-->>Seller: trade_id (status: Open)
+    Note over Escrow: emits created + EscrowCreated
+
+    Buyer->>Escrow: deposit_to_escrow(trade_id, buyer, amount)
+    Escrow->>Token: transfer(buyer → escrow, amount)
+    Note over Escrow: status: PartiallyFilled (partial) or Locked (fully filled)<br/>emits locked
+
+    alt Happy path: delivery confirmed
+        Oracle->>Escrow: release_payment(trade_id, fill_id)
+        Escrow->>Token: transfer(escrow → seller, fill amount)
+        Note over Escrow: status: Completed once all fills settled<br/>emits released + EscrowReleased
+    else Oracle silent: dispute window elapsed
+        Seller->>Escrow: release_by_timelock(seller, trade_id, fill_id)
+        Escrow->>Token: transfer(escrow → seller, fill amount)
+        Note over Escrow: status: Completed<br/>emits released + EscrowReleased
+    else Dispute (Locked trades only)
+        Buyer->>Escrow: flag_dispute(buyer, trade_id)
+        Note over Escrow: status: Disputed<br/>emits disputed + EscrowDisputed<br/>(repeat calls gated by dispute cooldown)
+        alt Arbitrator releases to seller
+            Oracle->>Escrow: resolve_dispute(trade_id, Release)
+            Escrow->>Token: transfer(escrow → seller, unsettled fills)
+            Note over Escrow: status: Completed, emits EscrowReleased
+        else Arbitrator refunds buyer
+            Oracle->>Escrow: resolve_dispute(trade_id, Refund)
+            Escrow->>Token: transfer(escrow → buyer, unsettled fills)
+            Note over Escrow: status: Cancelled, emits EscrowRefunded
+        end
+    else Refund (buyer after timelock, or admin anytime)
+        Buyer->>Escrow: cancel_and_refund(buyer, trade_id)
+        Escrow->>Token: transfer(escrow → buyer, refundable fills)
+        Note over Escrow: buyer: Open / PartiallyFilled (reopened)<br/>admin: Cancelled<br/>emits cancelled + EscrowRefunded
+    else Listing expires unfilled
+        Seller->>Escrow: close_expired_listing(trade_id)
+        Note over Escrow: Open → Cancelled (storage reclaimed)
+    end
 ```
+
+All state-mutating calls fail with `ContractPaused` while the admin has
+called `pause()`.
 
 ---
 

@@ -23,7 +23,7 @@ use libfuzzer_sys::fuzz_target;
 mod arithmetic;
 
 use arithmetic::{
-    accumulate, apply_fill, apply_refund, deadline, is_fill_in_bounds, is_valid_expiry,
+    accumulate, apply_fill, apply_refund, check_invariants, deadline, is_fill_in_bounds, is_valid_expiry,
     MAX_DEPOSIT_AMOUNT, MAX_EXPIRY_SECS, MIN_DEPOSIT_AMOUNT,
 };
 
@@ -94,6 +94,7 @@ fuzz_target!(|input: &[u8]| {
             Some(next) => {
                 assert!(next > filled);
                 assert!(next <= total);
+                check_invariants(total, next);
                 filled = next;
                 fills.push(amount);
             }
