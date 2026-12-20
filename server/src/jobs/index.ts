@@ -15,7 +15,8 @@ import { refundCancelledTradeProcessor }  from "./processors/refund-cancelled-tr
 import { processWithdrawalProcessor }     from "./processors/process-withdrawal";
 import { generateDataExportProcessor, purgeExpiredDataExports } from "./processors/generate-data-export";
 import { purgeExpiredAuditLogs }          from "./auditLogRetention";
-import { schedule, ONE_DAY_MS }           from "./cron";
+import { schedule, ONE_DAY_MS, FIVE_MINUTES_MS } from "./cron";
+import { expireTradeListings }            from "./expireTradeListings";
 import {
   getRatesCacheTtlSeconds,
   getRatesPrewarmIntervalMs,
@@ -47,6 +48,14 @@ export function initJobQueue(): void {
   schedule({ name: "audit-log-retention",   intervalMs: ONE_DAY_MS, run: () => purgeExpiredAuditLogs() });
   schedule({ name: "data-export-cleanup",   intervalMs: ONE_DAY_MS, run: () => purgeExpiredDataExports() });
   schedule({ name: "kyc-document-expiry", intervalMs: ONE_DAY_MS, run: checkKycDocumentExpiry });
+
+  // Trade listing expiry sweep (issue #842): flip open listings past their
+  // expiry to 'expired' every 5 minutes.
+  schedule({
+    name: "trade-listing-expiry",
+    intervalMs: FIVE_MINUTES_MS,
+    run: () => expireTradeListings(),
+  });
 
   // Exchange-rate cache pre-warm (issue #676): refresh every 55s — just under
   // the 60s cache TTL — so /api/v1/rates never serves from a cold cache.

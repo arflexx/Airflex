@@ -16,6 +16,7 @@ import logger from "../utils/logger";
 import pool from "../db";
 
 export const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+export const FIVE_MINUTES_MS = 5 * 60 * 1000;
 
 // ---------------------------------------------------------------------------
 // Idempotency key retention (issue #828)
