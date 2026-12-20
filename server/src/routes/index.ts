@@ -63,7 +63,11 @@ export function registerRoutes(app: Express): void {
   // Health check endpoint (issue #626) — no authentication required
   app.get('/health', async (_req: Request, res: Response) => {
     let dbStatus: 'ok' | 'error' = 'ok';
-    let redisStatus: 'ok' | 'error' = 'ok';
+    // Redis is optional outside production: without REDIS_URL the cache runs
+    // in memory and Redis is reported as "disabled" without failing the probe
+    // (issue #633, documented in openapi.ts).
+    const redisConfigured = Boolean(process.env['REDIS_URL']);
+    let redisStatus: 'ok' | 'error' | 'disabled' = redisConfigured ? 'ok' : 'disabled';
 
     try {
       await query('SELECT 1');
@@ -71,11 +75,13 @@ export function registerRoutes(app: Express): void {
       dbStatus = 'error';
     }
 
-    try {
-      const redisOk = await cache.ping();
-      if (!redisOk) redisStatus = 'error';
-    } catch {
-      redisStatus = 'error';
+    if (redisConfigured) {
+      try {
+        const redisOk = await cache.ping();
+        if (!redisOk) redisStatus = 'error';
+      } catch {
+        redisStatus = 'error';
+      }
     }
 
     // Connection pool utilisation (issue #680): max/total/active/idle/waiting.
@@ -87,7 +93,7 @@ export function registerRoutes(app: Express): void {
       poolStats = null;
     }
 
-    const healthy = dbStatus === 'ok' && redisStatus === 'ok';
+    const healthy = dbStatus === 'ok' && redisStatus !== 'error';
     const statusCode = healthy ? 200 : 503;
 
     res.status(statusCode).json({

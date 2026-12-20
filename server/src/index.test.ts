@@ -65,8 +65,13 @@ describe("GET /health", () => {
 
 describe("startup timing", () => {
   it("emits a server_startup_ms log entry after routes are registered", () => {
-    const infoSpy = jest.spyOn(logger, "info");
+    // isolateModules gives the re-required app its own logger instance, so
+    // the spy has to be attached to that instance, not the one imported above.
+    let infoSpy!: jest.SpyInstance;
     jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const isolatedLogger = require("./utils/logger").default as typeof logger;
+      infoSpy = jest.spyOn(isolatedLogger, "info");
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       require("./index");
     });
