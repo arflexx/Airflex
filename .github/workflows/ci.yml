@@ -229,7 +229,30 @@ jobs:
           retention-days: 7
 
   # -------------------------------------------------------------------------
-  # 5. Security audit — only on pushes to main (not every PR draft)
+  # 5. Docs — every server/.env.example variable is documented (issue #887)
+  # -------------------------------------------------------------------------
+  env-docs:
+    name: Docs (environment reference)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20"
+
+      - name: Test the env docs checker
+        run: node --test server/scripts/check-env-docs.test.mjs
+
+      # Fails when a variable in server/.env.example has no row in docs/environment.md.
+      - name: Check docs/environment.md covers server/.env.example
+        run: node server/scripts/check-env-docs.mjs
+
+  # -------------------------------------------------------------------------
+  # 6. Security audit — only on pushes to main (not every PR draft)
   # -------------------------------------------------------------------------
   audit:
     name: Dependency Audit

@@ -58,6 +58,10 @@ describe("isCacheableGet", () => {
   });
 });
 
+// The Workbox rules resolve "same origin" against the service worker's own
+// `self.origin` (jsdom's document origin here), so the positive cases build
+// their URLs on that origin rather than on ORIGIN.
+
 describe("staticAssetRule", () => {
   it("is CacheFirst, GET-only, with the static cache name", () => {
     expect(staticAssetRule.handler).toBe("CacheFirst");
@@ -69,7 +73,7 @@ describe("staticAssetRule", () => {
   it("matches same-origin GET /_next/static/**", () => {
     expect(
       staticAssetRule.urlPattern!({
-        url: u("/_next/static/chunks/main.js"),
+        url: u("/_next/static/chunks/main.js", self.origin),
         method: "GET",
       })
     ).toBe(true);
@@ -109,7 +113,7 @@ describe("apiRule", () => {
 
   it("matches same-origin GET /api/**", () => {
     expect(
-      apiRule.urlPattern!({ url: u("/api/v1/trades"), method: "GET" })
+      apiRule.urlPattern!({ url: u("/api/v1/trades", self.origin), method: "GET" })
     ).toBe(true);
   });
 
