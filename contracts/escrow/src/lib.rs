@@ -539,7 +539,8 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::TradeCounter)
             .unwrap_or(0u64)
-            + 1;
+            .checked_add(1)
+            .unwrap_or_else(|| panic!("TradeCounter overflow"));
         env.storage().instance().set(&DataKey::TradeCounter, &id);
 
         let trade = TradeOffer {
@@ -764,7 +765,8 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::TradeFillCounter(trade_id))
             .unwrap_or(0u64)
-            + 1;
+            .checked_add(1)
+            .unwrap_or_else(|| panic!("TradeFillCounter overflow"));
         env.storage()
             .instance()
             .set(&DataKey::TradeFillCounter(trade_id), &fill_id);

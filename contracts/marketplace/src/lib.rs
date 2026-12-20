@@ -315,7 +315,8 @@ fn increment_trade_count(env: &Env) {
         .instance()
         .get(&DataKey::TradeCounter)
         .unwrap_or(0u64)
-        + 1;
+        .checked_add(1)
+        .unwrap_or_else(|| panic!("TradeCounter overflow"));
     env.storage().instance().set(&DataKey::TradeCounter, &next);
 }
 
@@ -399,7 +400,8 @@ fn create_inner(
         .instance()
         .get(&DataKey::ListingCounter)
         .unwrap_or(0u64)
-        + 1;
+        .checked_add(1)
+        .unwrap_or_else(|| panic!("ListingCounter overflow"));
     env.storage().instance().set(&DataKey::ListingCounter, &id);
 
     let listing = Listing {
@@ -1195,7 +1197,10 @@ impl MarketplaceContract {
                     out.push_back(listing);
                 }
             }
-            id += 1;
+            id = match id.checked_add(1) {
+                Some(next) => next,
+                None => break,
+            };
         }
         out
     }
