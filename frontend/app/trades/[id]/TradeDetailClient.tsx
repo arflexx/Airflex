@@ -306,23 +306,14 @@ export default function TradeDetailClient({ trade }: Props) {
   async function handleBuy() {
     if (!canBuy) return;
 
-    // Optimistic UI (Issue #609): the status flips to "Locked" — this
-    // domain's equivalent of "accepted" — the instant the user clicks, rather
-    // than waiting for the full prepare → sign → submit round-trip. `status`
-    // (not `trade.status`) is what the rest of the component renders from, so
-    // this is purely local state; `previousStatus` lets any failure below
-    // restore exactly what was on screen before the click.
+    // Optimistic UI (Issues #609 / #612): `setBuying(true)` alone flips the
+    // badge to "Locked" through `displayStatus`, and the `finally` below
+    // flips it back if the purchase fails. The confirmed `status` only
+    // changes once the server accepts the buy, so the Buy button stays
+    // mounted (disabled, with a spinner) while the request is in flight.
     const previousStatus = status;
     setBuyError(null);
     setBuying(true);
-    setStatus("Locked");
-
-    /** Rolls the optimistic status back and surfaces the failure as a toast. */
-    function rollback(message: string) {
-      setStatus(previousStatus);
-      setBuyError(message);
-      setToast({ type: "error", message });
-    }
 
     const token = getToken();
     if (!token) {
