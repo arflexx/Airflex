@@ -805,7 +805,12 @@ router.post(
   })
 );
 
+// ---------------------------------------------------------------------------
+// POST /api/v1/trades/:id/rate  (authenticated — buyer only)
+// ---------------------------------------------------------------------------
 
+router.post(
+  "/:id/rate",
   authenticate,
   validate(createRatingSchema),
   asyncHandler(async (req, res) => {

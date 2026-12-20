@@ -180,13 +180,14 @@ const TRACER_NAME = "airflex-trades";
 const TRACER_VERSION = "1.0.0";
 
 /** The stages of a trade, each traced as its own span. */
-export type TradeStage = "create" | "fund" | "release" | "dispute";
+export type TradeStage = "create" | "fund" | "release" | "dispute" | "cancel";
 
 export const TRADE_SPAN_NAMES: Readonly<Record<TradeStage, string>> = {
   create: "trade.create",
   fund: "trade.fund",
   release: "trade.release",
   dispute: "trade.dispute",
+  cancel: "trade.cancel",
 };
 
 /** Attribute keys recorded on trade spans. */
