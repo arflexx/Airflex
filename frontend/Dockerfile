@@ -21,6 +21,10 @@ COPY frontend/package.json ./frontend/
 RUN pnpm --filter airflex-frontend... install --frozen-lockfile
 
 COPY frontend/ ./frontend/
+# The frontend type-imports the shared trade contract from the server
+# (`import type { TradeOffer } from "../../server/src/types/trade"`), so
+# `next build` type-checks against it. Types only: nothing ships at runtime.
+COPY server/src/types/trade.ts ./server/src/types/trade.ts
 
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter airflex-frontend build
