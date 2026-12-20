@@ -72,37 +72,16 @@ first checks the pause flag and returns `ContractPaused` (`9`) while paused.
 
 ### Purchasing and settlement
 
-| Function | Returns | Auth | Errors |
-|---|---|---|---|
-| `accept_offer(buyer: Address, offer_id: u64)` | `Result<(), ContractError>` | `buyer` | `ContractPaused` (9), `TradeNotFound` (3), `WrongStatus` (4), `OfferExpired` (20), `Unauthorized` (2) if buyer is the seller |
-| `deposit_to_escrow(buyer: Address, listing_id: u64)` | `Result<(), ContractError>` | `buyer` | `ContractPaused` (9), `TradeNotFound` (3), `WrongStatus` (4), `TradeExpired` (5), `Unauthorized` (2) if buyer is the seller |
-| `purchase_with_auth(buyer: Address, listing_id: u64, auth_nonce: u64)` | `Result<(), ContractError>` | `buyer` | `ContractPaused` (9), `InvalidNonce` (16), plus the `deposit_to_escrow` errors |
-| `release_payment(listing_id: u64)` | `Result<(), ContractError>` | admin | `ContractPaused` (9), `Unauthorized` (2), `ReentrancyDetected` (18), `TradeNotFound` (3), `WrongStatus` (4) if not `Sold` |
-| `cancel_and_refund(buyer: Address, listing_id: u64)` | `Result<(), ContractError>` | admin | `ContractPaused` (9), `Unauthorized` (2) (also if `buyer` is not the listing's buyer), `ReentrancyDetected` (18), `TradeNotFound` (3), `WrongStatus` (4) |
-| `resolve_dispute(listing_id: u64, recipient: Address)` | `Result<(), ContractError>` | admin | `ContractPaused` (9), `Unauthorized` (2), `ReentrancyDetected` (18), `TradeNotFound` (3), `WrongStatus` (4), `NotAParty` (14) if `recipient` is neither buyer nor seller |
+### `get_trade_count() → u64`
+Returns the total number of executed trades — listings whose escrow funds a
+buyer locked via `deposit_to_escrow`, `purchase_with_auth` or `accept_offer`
+(issue #855). Each listing counts exactly once regardless of how it is later
+settled (`release_payment`, `cancel_and_refund`, `resolve_dispute`).
+Unpurchased, cancelled and expired listings are not counted; use
+`listing_count` for the total number of listings ever created.
 
-### Views (not blocked by pause)
-
-| Function | Returns | Errors |
-|---|---|---|
-| `get_listing(listing_id: u64)` | `Result<Listing, ContractError>` — hot fields only | `TradeNotFound` (3) |
-| `get_listing_details(listing_id: u64)` | `Result<ListingDetails, ContractError>` — hot + cold fields | `TradeNotFound` (3) |
-| `get_listings_by_token(token: Address)` | `Vec<Listing>` — listings paid in `token`, ascending ID, at most 50 | — |
-| `get_reputation(user: Address)` | `Reputation` (zeroed if none) | — |
-| `get_allowed_tokens()` | `Vec<Address>` | — |
-| `get_active_listing_count(seller: Address)` | `u32` | — |
-| `balance(token: Address)` | `i128` — contract's balance of `token` | — |
-| `listing_count()` | `u64` — total listings ever created | — |
-| `get_admin()` | `Result<Address, ContractError>` | `Unauthorized` (2) if not initialized |
-| `is_paused()` | `bool` | — |
-
-### Notes
-
-- `get_listing` returns the **hot** listing record only; `get_listing_details`
-  also reads the cold `ListingMetadata` (see the storage layout below).
-- `release_payment` moves a `Sold` listing to `Released` and credits the
-  seller's reputation; `cancel_and_refund` refunds the buyer and increments
-  `disputed_trades`.
+### `pause()` / `unpause()`
+Admin-only circuit breakers.
 
 ---
 
