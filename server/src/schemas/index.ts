@@ -67,3 +67,11 @@ export {
   type RequestPhoneChangeInput,
   type ConfirmPhoneChangeInput,
 } from "./profile.schemas";
+
+export {
+  kycSubmissionSchema,
+  firstKycSubmissionIssue,
+  isValidCalendarDateString,
+  getKycExpiryMaxYears,
+  type KycSubmissionInput,
+} from "./kyc.schemas";
