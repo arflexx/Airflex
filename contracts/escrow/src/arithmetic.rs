@@ -1,7 +1,8 @@
 //! Pure amount, split and deadline arithmetic for the escrow contract.
 //!
 //! Every function here is total: it never panics and never wraps, whatever the
-//! input. The module deliberately has no `soroban_sdk` dependency so that the
+//! input. The one deliberate exception is [`check_invariants`], which panics in
+//! debug builds (only) when a listing's state is already corrupt. The module deliberately has no `soroban_sdk` dependency so that the
 //! `escrow_arithmetic` cargo-fuzz target (`contracts/fuzz`, issue #644) can
 //! compile this exact source file and drive it without a host environment.
 
@@ -47,6 +48,28 @@ pub fn apply_fill(total: i128, filled: i128, fill: i128) -> Option<i128> {
         return None;
     }
     filled.checked_add(fill)
+}
+
+/// Asserts the listing invariant `0 <= filled <= total` (issue #867).
+///
+/// In debug builds (tests, fuzzing) a violation panics immediately so logic
+/// errors surface at the operation that caused them. In release builds the
+/// check compiles to nothing, keeping on-chain behaviour unchanged.
+#[inline]
+pub fn check_invariants(total: i128, filled: i128) {
+    #[cfg(debug_assertions)]
+    {
+        if filled > total {
+            panic!("escrow invariant violated: filled_amount exceeds total_amount");
+        }
+        if filled < 0 {
+            panic!("escrow invariant violated: filled_amount is negative");
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = (total, filled);
+    }
 }
 
 /// Adds one settled fill to a running refund total.
