@@ -100,7 +100,8 @@ if (
   const {
     OTLPTraceExporter,
   } = require("@opentelemetry/exporter-trace-otlp-http");
-  const { Resource } = require("@opentelemetry/resources");
+  // @opentelemetry/resources 2.x replaced `new Resource()` with resourceFromAttributes().
+  const { resourceFromAttributes } = require("@opentelemetry/resources");
   const {
     SEMRESATTRS_SERVICE_NAME,
     SEMRESATTRS_SERVICE_VERSION,
@@ -121,7 +122,7 @@ if (
   const { tracing } = require("@opentelemetry/sdk-node");
 
   const sdk = new NodeSDK({
-    resource: new Resource({
+    resource: resourceFromAttributes({
       [SEMRESATTRS_SERVICE_NAME]: SERVICE_NAME,
       [SEMRESATTRS_SERVICE_VERSION]: "1.0.0",
       [SEMRESATTRS_DEPLOYMENT_ENVIRONMENT]:

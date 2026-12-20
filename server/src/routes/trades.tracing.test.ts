@@ -218,7 +218,7 @@ describe("trade lifecycle spans (issue #482)", () => {
       status: "Locked",
     });
     expect(submit.spanContext().traceId).toBe(fund.spanContext().traceId);
-    expect(submit.parentSpanId).toBe(fund.spanContext().spanId);
+    expect(submit.parentSpanContext?.spanId).toBe(fund.spanContext().spanId);
   });
 
   it("records a failed contract call as an exception on the create span and its child", async () => {
@@ -239,7 +239,7 @@ describe("trade lifecycle spans (issue #482)", () => {
     const listing = finishedSpan("trade.create.contract_listing");
 
     expect(create.attributes).toMatchObject({ "trade.stage": "create", user_id: SELLER_ID });
-    expect(listing.parentSpanId).toBe(create.spanContext().spanId);
+    expect(listing.parentSpanContext?.spanId).toBe(create.spanContext().spanId);
 
     for (const span of [create, listing]) {
       expect(span.status.code).toBe(SpanStatusCode.ERROR);
