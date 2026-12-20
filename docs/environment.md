@@ -109,6 +109,7 @@ SOROBAN_RPC_URL=https://mainnet.stellar.validationcloud.io/v1/<API_KEY>
 | `MAX_TRADES_PER_HOUR` | No | `10` | Maximum trade offers a single user can create per hour. Enforced by `FraudDetectionService` and the `POST /api/v1/trades` rate limiter (429 + `Retry-After`). |
 | `MAX_DEPOSITS_PER_DAY` | No | `5` | Maximum fiat deposits a user can initiate per day. |
 | `MAX_WITHDRAWALS_PER_DAY` | No | `3` | Maximum fiat withdrawals a user can initiate per day. |
+| `MIN_WITHDRAWAL_NGN` | No | `100` | Minimum fiat withdrawal amount in NGN. Withdrawal requests below it are rejected with 400. |
 | `KYC_MAX_SUBMISSIONS` | No | `3` | KYC submissions allowed per user in the rolling window. |
 | `KYC_WINDOW_MINUTES` | No | `60` | Rolling window length for `KYC_MAX_SUBMISSIONS`, in minutes. |
 
