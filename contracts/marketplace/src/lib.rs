@@ -189,6 +189,9 @@ pub enum ContractError {
     /// `expires_at` is more than 30 days after the offer's creation
     /// (issue #637).
     ExpiryTooFar = 21,
+    /// `cancel_listing` was called on a listing that has already been fully
+    /// filled (purchased or released).
+    AlreadyFilled = 22,
 }
 
 // ---------------------------------------------------------------------------
@@ -208,6 +211,9 @@ fn topic_sold() -> Symbol {
 fn topic_cancelled() -> Symbol {
     symbol_short!("cancelled")
 } // 9 chars (max limit for symbol_short!)
+fn topic_listing_cancelled(env: &Env) -> Symbol {
+    Symbol::new(env, "listing_cancelled")
+} // 17 chars, so `Symbol::new` instead of `symbol_short!`
 fn topic_contract() -> Symbol {
     symbol_short!("contract")
 } // 8 chars
@@ -1214,15 +1220,22 @@ impl MarketplaceContract {
     }
 
     // -----------------------------------------------------------------------
-    // cancel_listing — called by the Seller (Issue #505)
+    // cancel_listing — called by the Seller or Admin (Issues #505, #873)
     // -----------------------------------------------------------------------
 
-    /// Cancels an active listing before it is purchased, decrementing active count.
+    /// Cancels an open listing before it is filled, decrementing the seller's
+    /// active count.
     ///
-    /// Callable only by the listing seller while status is Active.
-    pub fn cancel_listing(env: Env, seller: Address, listing_id: u64) -> Result<(), ContractError> {
+    /// - `caller` must be the listing's seller or the contract admin
+    ///   (`Unauthorized` otherwise).
+    /// - Returns `AlreadyFilled` if the listing has been purchased
+    ///   (`Sold`) or settled (`Released`), and `WrongStatus` if it is already
+    ///   `Cancelled`.
+    /// - Emits `listing_cancelled` with `(listing_id, caller)`, alongside the
+    ///   legacy `cancelled` topic kept for backward compatibility.
+    pub fn cancel_listing(env: Env, caller: Address, listing_id: u64) -> Result<(), ContractError> {
         require_not_paused(&env)?;
-        seller.require_auth();
+        caller.require_auth();
 
         let mut listing: Listing = env
             .storage()
@@ -1230,12 +1243,17 @@ impl MarketplaceContract {
             .get(&DataKey::Listing(listing_id))
             .ok_or(ContractError::TradeNotFound)?;
 
-        if listing.seller != seller {
+        let admin = get_admin(&env)?;
+        if listing.seller != caller && caller != admin {
             return Err(ContractError::Unauthorized);
         }
 
-        if listing.status != ListingStatus::Active {
-            return Err(ContractError::WrongStatus);
+        match listing.status {
+            ListingStatus::Active => {}
+            ListingStatus::Sold | ListingStatus::Released => {
+                return Err(ContractError::AlreadyFilled)
+            }
+            ListingStatus::Cancelled => return Err(ContractError::WrongStatus),
         }
 
         listing.status = ListingStatus::Cancelled;
@@ -1246,7 +1264,9 @@ impl MarketplaceContract {
         decrement_active_listing_count(&env, &listing.seller);
 
         env.events()
-            .publish((topic_cancelled(),), (listing_id, seller));
+            .publish((topic_cancelled(),), (listing_id, caller.clone()));
+        env.events()
+            .publish((topic_listing_cancelled(&env),), (listing_id, caller));
         Ok(())
     }
 
@@ -2321,8 +2341,100 @@ mod test {
         client.deposit_to_escrow(&buyer, &listing_id);
 
         // Seller attempts to cancel Sold listing
-        let result_wrong_status = client.try_cancel_listing(&seller, &listing_id);
-        assert_eq!(result_wrong_status, Err(Ok(ContractError::WrongStatus)));
+        let result_filled = client.try_cancel_listing(&seller, &listing_id);
+        assert_eq!(result_filled, Err(Ok(ContractError::AlreadyFilled)));
+    }
+
+    // -----------------------------------------------------------------------
+    // Issue #873 — cancel_listing by creator or admin
+    // -----------------------------------------------------------------------
+
+    fn listing_cancelled_events(env: &Env, contract: &Address) -> u32 {
+        use soroban_sdk::{testutils::Events as _, TryFromVal};
+        let wanted = Symbol::new(env, "listing_cancelled");
+        let mut count = 0;
+        for (emitter, topics, _data) in env.events().all().iter() {
+            if emitter != *contract {
+                continue;
+            }
+            if let Some(first) = topics.get(0) {
+                if Symbol::try_from_val(env, &first).ok() == Some(wanted.clone()) {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    fn create_test_listing(
+        env: &Env,
+        client: &MarketplaceContractClient<'static>,
+        seller: &Address,
+        token: &Address,
+    ) -> u64 {
+        env.ledger().with_mut(|l| l.timestamp = 1_000_000);
+        client.create_listing(
+            seller,
+            token,
+            &100_0000000i128,
+            &AssetCategory::Airtime,
+            &symbol_short!("MTN"),
+            &100i128,
+            &(1_000_000 + 86_400),
+        )
+    }
+
+    #[test]
+    fn test_cancel_listing_by_creator() {
+        let (env, client, _admin, seller, _buyer, token) = setup();
+        let listing_id = create_test_listing(&env, &client, &seller, &token);
+        assert_eq!(client.get_active_listing_count(&seller), 1);
+
+        client.cancel_listing(&seller, &listing_id);
+        assert_eq!(listing_cancelled_events(&env, &client.address), 1);
+
+        assert_eq!(client.get_listing(&listing_id).status, ListingStatus::Cancelled);
+        assert_eq!(client.get_active_listing_count(&seller), 0);
+    }
+
+    #[test]
+    fn test_cancel_listing_by_admin() {
+        let (env, client, admin, seller, _buyer, token) = setup();
+        let listing_id = create_test_listing(&env, &client, &seller, &token);
+
+        client.cancel_listing(&admin, &listing_id);
+        assert_eq!(listing_cancelled_events(&env, &client.address), 1);
+
+        assert_eq!(client.get_listing(&listing_id).status, ListingStatus::Cancelled);
+        assert_eq!(client.get_active_listing_count(&seller), 0);
+    }
+
+    #[test]
+    fn test_cancel_listing_already_filled() {
+        let (env, client, admin, seller, buyer, token) = setup();
+        let listing_id = create_test_listing(&env, &client, &seller, &token);
+        client.deposit_to_escrow(&buyer, &listing_id);
+
+        assert_eq!(
+            client.try_cancel_listing(&seller, &listing_id),
+            Err(Ok(ContractError::AlreadyFilled))
+        );
+        assert_eq!(
+            client.try_cancel_listing(&admin, &listing_id),
+            Err(Ok(ContractError::AlreadyFilled))
+        );
+        assert_eq!(client.get_listing(&listing_id).status, ListingStatus::Sold);
+    }
+
+    #[test]
+    fn test_cancel_listing_twice_is_wrong_status() {
+        let (env, client, _admin, seller, _buyer, token) = setup();
+        let listing_id = create_test_listing(&env, &client, &seller, &token);
+        client.cancel_listing(&seller, &listing_id);
+        assert_eq!(
+            client.try_cancel_listing(&seller, &listing_id),
+            Err(Ok(ContractError::WrongStatus))
+        );
     }
 
     // -----------------------------------------------------------------------
