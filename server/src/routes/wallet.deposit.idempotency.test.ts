@@ -52,7 +52,7 @@ function makeJwt(userId: string): string {
   return jwt.sign(
     { sub: userId, stellarPublicKey: "GBXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX" },
     process.env["JWT_SECRET"]!,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
 }
 

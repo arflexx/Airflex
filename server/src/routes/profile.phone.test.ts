@@ -42,7 +42,7 @@ app.use("/api/v1/profile", profileRouter);
 describe("POST /api/v1/profile/phone/request & /confirm", () => {
   const userId = "aaaaaaaa-1111-1111-1111-111111111111";
   const otherUserId = "bbbbbbbb-2222-2222-2222-222222222222";
-  const token = jwt.sign({ sub: userId, role: "user" }, JWT_SECRET, { expiresIn: "1h" });
+  const token = jwt.sign({ sub: userId, role: "user" }, JWT_SECRET, { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" });
 
   beforeEach(() => {
     mockQuery.mockReset();

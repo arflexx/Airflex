@@ -107,7 +107,7 @@ function makeJwt(overrides: Record<string, unknown> = {}, secret = JWT_SECRET) {
       ...overrides,
     },
     secret,
-    { expiresIn: "7d" }
+    { expiresIn: "7d", issuer: "airflex-server", audience: "airflex-client" }
   );
 }
 
@@ -223,7 +223,7 @@ describe("authenticate middleware — expired JWT", () => {
     const expiredToken = jwt.sign(
       { sub: USER_ID, stellarPublicKey: STELLAR_KEY, tokenVersion: 1 },
       JWT_SECRET,
-      { expiresIn: -1 } // expires 1 second in the past
+      { expiresIn: -1, issuer: "airflex-server", audience: "airflex-client" } // expires 1 second in the past
     );
 
     const res = await request(app)

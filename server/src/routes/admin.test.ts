@@ -38,7 +38,7 @@ describe("GET /api/v1/admin/users/:phone", () => {
   const adminToken = jwt.sign(
     { sub: adminId, role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
 
   beforeEach(() => {
@@ -92,7 +92,7 @@ describe("fraud flag review endpoints (issue #491)", () => {
   const adminToken = jwt.sign(
     { sub: adminId, role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
   const listFraudFlags = FraudDetectionService.listFraudFlags as jest.Mock;
   const reviewFraudFlag = FraudDetectionService.reviewFraudFlag as jest.Mock;
@@ -172,6 +172,8 @@ describe("fraud flag review endpoints (issue #491)", () => {
       mockQuery.mockResolvedValueOnce({ rows: [{ role: "user" }] });
       const userToken = jwt.sign({ sub: "user-1", role: "user", tokenVersion: 1 }, JWT_SECRET, {
         expiresIn: "1h",
+        issuer: "airflex-server",
+        audience: "airflex-client",
       });
 
       const res = await request(app)
@@ -268,6 +270,8 @@ describe("Admin audit logs (issue #539)", () => {
   const actorId = "99999999-9999-9999-9999-999999999999";
   const token = jwt.sign({ sub: actorId, role: "super_admin", tokenVersion: 1 }, JWT_SECRET, {
     expiresIn: "1h",
+    issuer: "airflex-server",
+    audience: "airflex-client",
   });
 
   beforeEach(() => {
@@ -352,7 +356,7 @@ describe("GET /api/v1/admin/users cursor-based pagination (issue #616)", () => {
   const adminToken = jwt.sign(
     { sub: adminId, role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
 
   function makeUsers(startIndex: number, count: number) {
@@ -440,7 +444,7 @@ describe("GET /api/v1/admin/users cursor pagination input validation (issue #625
   const adminToken = jwt.sign(
     { sub: "99999999-9999-9999-9999-999999999999", role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
 
   it.each(["0", "101", "not-a-number"])("rejects invalid limit %s before querying", async (limit) => {
@@ -477,12 +481,12 @@ describe("Granular permission-based access control (issue #674)", () => {
   const adminWithPermission = jwt.sign(
     { sub: adminId, role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
   const adminWithoutPermission = jwt.sign(
     { sub: "88888888-8888-8888-8888-888888888888", role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
 
   beforeEach(() => {
