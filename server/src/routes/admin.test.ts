@@ -19,6 +19,8 @@ jest.mock("../services/stellar", () => ({
 }));
 
 jest.mock("../services/fraudDetection", () => ({
+  // Keep the pure helpers (calculateRiskScore, used by GET /users/:phone).
+  ...jest.requireActual("../services/fraudDetection"),
   FraudDetectionService: {
     getFlaggedAccounts: jest.fn(),
     listFraudFlags: jest.fn(),
@@ -27,11 +29,31 @@ jest.mock("../services/fraudDetection", () => ({
 }));
 
 import adminRouter from "./admin";
+import pool from "../db";
 import { FraudDetectionService } from "../services/fraudDetection";
 
 const app = express();
 app.use(express.json());
 app.use("/api/v1/admin", adminRouter);
+
+// Admin routes are gated by requirePermission (a8716a0), which reads the
+// caller's admin_permissions instead of their role. Tests for an admin who may
+// use every route answer that lookup with the full permission set.
+const ALL_ADMIN_PERMISSIONS = [
+  "queues.view",
+  "trades.view",
+  "trades.resolve",
+  "users.view",
+  "users.kyc_approve",
+  "fraud_flags.view",
+  "fraud_flags.review",
+  "webhooks.view",
+  "webhooks.replay",
+  "audit_logs.view",
+];
+function adminPermissionsRow(permissions: string[] = ALL_ADMIN_PERMISSIONS) {
+  return { rows: [{ admin_permissions: permissions }] };
+}
 
 describe("GET /api/v1/admin/users/:phone", () => {
   const adminId = "99999999-9999-9999-9999-999999999999";
@@ -48,8 +70,8 @@ describe("GET /api/v1/admin/users/:phone", () => {
   it("normalises phone parameter and returns maskedPhone and phoneHash instead of raw phone", async () => {
     // 1st query: authenticate token_version check
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-    // 2nd query: authorize role check
-    mockQuery.mockResolvedValueOnce({ rows: [{ role: "admin" }] });
+    // 2nd query: requirePermission admin_permissions check (a8716a0)
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
     // 3rd query: SELECT user WHERE phone = $1
     mockQuery.mockResolvedValueOnce({
       rows: [
@@ -65,6 +87,8 @@ describe("GET /api/v1/admin/users/:phone", () => {
     });
     // 4th query: SELECT trade_offers
     mockQuery.mockResolvedValueOnce({ rows: [] });
+    // 5th query: fraud flag count for the risk score
+    mockQuery.mockResolvedValueOnce({ rows: [{ flag_count: 0 }] });
 
     // Request with unnormalized local phone number
     const res = await request(app)
@@ -97,10 +121,10 @@ describe("fraud flag review endpoints (issue #491)", () => {
   const listFraudFlags = FraudDetectionService.listFraudFlags as jest.Mock;
   const reviewFraudFlag = FraudDetectionService.reviewFraudFlag as jest.Mock;
 
-  /** authenticate (token_version) + authorize (role) lookups. */
+  /** authenticate (token_version) + requirePermission (admin_permissions) lookups. */
   function mockAdminAuth(): void {
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-    mockQuery.mockResolvedValueOnce({ rows: [{ role: "admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
   }
 
   beforeEach(() => {
@@ -169,7 +193,7 @@ describe("fraud flag review endpoints (issue #491)", () => {
 
     it("forbids non-admin users", async () => {
       mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-      mockQuery.mockResolvedValueOnce({ rows: [{ role: "user" }] });
+      mockQuery.mockResolvedValueOnce(adminPermissionsRow([]));
       const userToken = jwt.sign({ sub: "user-1", role: "user", tokenVersion: 1 }, JWT_SECRET, {
         expiresIn: "1h",
         issuer: "airflex-server",
@@ -281,6 +305,7 @@ describe("Admin audit logs (issue #539)", () => {
   it("lets a super_admin query audit entries with filters", async () => {
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
     mockQuery.mockResolvedValueOnce({ rows: [{ role: "super_admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
     const entry = {
       id: "e1",
       action: "trade.dispute_resolved",
@@ -319,6 +344,7 @@ describe("Admin audit logs (issue #539)", () => {
   it("rejects an unknown action filter with 400", async () => {
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
     mockQuery.mockResolvedValueOnce({ rows: [{ role: "super_admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
 
     const res = await request(app)
       .get("/api/v1/admin/audit-logs?action=user.deleted_everything")
@@ -341,7 +367,7 @@ describe("Admin audit logs (issue #539)", () => {
 
   it("still lets a super_admin use admin-only routes", async () => {
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-    mockQuery.mockResolvedValueOnce({ rows: [{ role: "super_admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
 
     const res = await request(app)
       .get("/api/v1/admin/queues")
@@ -375,7 +401,7 @@ describe("GET /api/v1/admin/users cursor-based pagination (issue #616)", () => {
   function wireDb(pageRows: ReturnType<typeof makeUsers>) {
     mockQuery.mockImplementation(async (sql: string) => {
       if (/token_version/i.test(sql)) return { rows: [{ token_version: 1 }] };
-      if (/SELECT role FROM users/i.test(sql)) return { rows: [{ role: "admin" }] };
+      if (/SELECT admin_permissions FROM users/i.test(sql)) return adminPermissionsRow();
       if (/FROM page_users pu/i.test(sql)) return { rows: pageRows };
       throw new Error(`unexpected query: ${sql.replace(/\s+/g, " ").slice(0, 80)}`);
     });
@@ -449,9 +475,9 @@ describe("GET /api/v1/admin/users cursor pagination input validation (issue #625
 
   it.each(["0", "101", "not-a-number"])("rejects invalid limit %s before querying", async (limit) => {
     mockQuery.mockReset();
-    // authenticate (token version) and requireAdmin (role) lookups.
+    // authenticate (token version) and requirePermission (admin_permissions) lookups.
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-    mockQuery.mockResolvedValueOnce({ rows: [{ role: "admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
     const res = await request(app)
       .get(`/api/v1/admin/users?limit=${limit}`)
       .set("Authorization", `Bearer ${adminToken}`);
@@ -463,9 +489,9 @@ describe("GET /api/v1/admin/users cursor pagination input validation (issue #625
 
   it("rejects a blank cursor before querying", async () => {
     mockQuery.mockReset();
-    // authenticate (token version) and requireAdmin (role) lookups.
+    // authenticate (token version) and requirePermission (admin_permissions) lookups.
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-    mockQuery.mockResolvedValueOnce({ rows: [{ role: "admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
     const res = await request(app)
       .get("/api/v1/admin/users?cursor=%20")
       .set("Authorization", `Bearer ${adminToken}`);
@@ -491,6 +517,11 @@ describe("Granular permission-based access control (issue #674)", () => {
 
   beforeEach(() => {
     mockQuery.mockReset();
+    // Queries past the permission check (the route handlers' own reads)
+    // answer with no rows.
+    mockQuery.mockResolvedValue({ rows: [] });
+    // Dispute resolution runs in a transaction on a pooled client.
+    (pool.connect as jest.Mock).mockResolvedValue({ query: mockQuery, release: jest.fn() });
   });
 
   describe("requirePermission middleware", () => {
