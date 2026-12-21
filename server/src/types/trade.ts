@@ -50,6 +50,8 @@ export const TradeErrorCode = {
   ESCROW_RELEASE_FAILED: "ESCROW_RELEASE_FAILED",
   /** Caller is creating trades faster than `MAX_TRADES_PER_HOUR` allows. */
   TRADE_RATE_LIMITED: "TRADE_RATE_LIMITED",
+  /** The `reason` value is not in the DISPUTE_REASON_VALUES allowlist. */
+  INVALID_DISPUTE_REASON: "INVALID_DISPUTE_REASON",
   /** Unexpected, unclassified server error. */
   INTERNAL_ERROR: "INTERNAL_ERROR",
 } as const;

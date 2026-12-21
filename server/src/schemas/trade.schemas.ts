@@ -135,6 +135,35 @@ export const paginationSchema = z.object({
 export type PaginationInput = z.infer<typeof paginationSchema>;
 
 // ---------------------------------------------------------------------------
+// Dispute reason allowlist
+// ---------------------------------------------------------------------------
+
+/**
+ * Canonical reason values accepted for POST /api/v1/trades/:id/dispute.
+ *
+ * These are the only values the server will accept; any other string is
+ * rejected with a 422 (validation error) before the request reaches the
+ * route handler.  Add new values here and in the OpenAPI spec
+ * (`server/openapi.json` → `DisputeBody.properties.reason.enum`) whenever a
+ * new dispute category is introduced.
+ *
+ * Keep this list in sync with the frontend dispute modal's reason dropdown
+ * (frontend/app/lib/disputeReasons.ts) so both sides share a single source
+ * of truth.
+ */
+export const DISPUTE_REASON_VALUES = [
+  "ITEM_NOT_RECEIVED",
+  "ITEM_NOT_AS_DESCRIBED",
+  "PAYMENT_NOT_RECEIVED",
+  "WRONG_AMOUNT_SENT",
+  "DUPLICATE_TRANSACTION",
+  "FRAUDULENT_ACTIVITY",
+  "OTHER",
+] as const;
+
+export type DisputeReasonValue = (typeof DISPUTE_REASON_VALUES)[number];
+
+// ---------------------------------------------------------------------------
 
 /**
  * Schema for POST /api/v1/trades/:id/dispute
@@ -144,13 +173,27 @@ export type PaginationInput = z.infer<typeof paginationSchema>;
  * validated endpoint, which meant it wasn't discoverable from src/schemas/
  * and couldn't be reused for OpenAPI documentation the way the other request
  * bodies are.
+ *
+ * The `reason` field is now validated against the `DISPUTE_REASON_VALUES`
+ * enum instead of accepting any free-text string (issue #804).  This prevents
+ * garbage values from reaching the database and admin notification payloads,
+ * and makes analytics over dispute reasons reliable.
+ *
+ * The optional `details` field accepts up to 500 characters of free-text
+ * elaboration so callers can still explain their specific situation without
+ * the main reason being unstructured.
  */
 export const disputeSchema = z.object({
-  reason: z
-    .string({ required_error: "Dispute reason is required" })
+  reason: z.enum(DISPUTE_REASON_VALUES, {
+    required_error: "Dispute reason is required",
+    message:
+      "reason must be one of: " + DISPUTE_REASON_VALUES.join(", "),
+  }),
+  details: z
+    .string()
     .trim()
-    .min(1, "Dispute reason is required")
-    .max(500, "Dispute reason cannot exceed 500 characters"),
+    .max(500, "details cannot exceed 500 characters")
+    .optional(),
 });
 
 export type DisputeInput = z.infer<typeof disputeSchema>;

@@ -394,10 +394,23 @@
         "properties": {
           "reason": {
             "type": "string",
-            "minLength": 1,
+            "enum": [
+              "ITEM_NOT_RECEIVED",
+              "ITEM_NOT_AS_DESCRIBED",
+              "PAYMENT_NOT_RECEIVED",
+              "WRONG_AMOUNT_SENT",
+              "DUPLICATE_TRANSACTION",
+              "FRAUDULENT_ACTIVITY",
+              "OTHER"
+            ],
+            "description": "Structured reason for the dispute. Must be one of the enum values.",
+            "example": "ITEM_NOT_RECEIVED"
+          },
+          "details": {
+            "type": "string",
             "maxLength": 500,
-            "description": "Why the trade is being disputed.",
-            "example": "Seller did not deliver the airtime after payment was locked."
+            "description": "Optional free-text elaboration on the reason (max 500 characters).",
+            "example": "Seller marked delivery complete but the airtime was never credited to my number."
           }
         }
       },
@@ -2153,7 +2166,8 @@
                 "$ref": "#/components/schemas/DisputeBody"
               },
               "example": {
-                "reason": "Seller did not deliver the airtime after payment was locked."
+                "reason": "ITEM_NOT_RECEIVED",
+                "details": "Seller marked delivery complete but the airtime was never credited to my number."
               }
             }
           }

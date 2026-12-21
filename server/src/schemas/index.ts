@@ -22,6 +22,8 @@ export {
   createTradeSchema,
   buyTradeSchema,
   paginationSchema,
+  DISPUTE_REASON_VALUES,
+  type DisputeReasonValue,
   disputeSchema,
   type CreateTradeInput,
   type BuyTradeInput,
