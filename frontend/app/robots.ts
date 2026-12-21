@@ -16,20 +16,10 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: ["/", "/trades", "/sell"],
-      disallow: [
-        "/admin",
-        "/admin/",
-        "/api",
-        "/api/",
-        "/wallet",
-        "/wallet/",
-        "/kyc",
-        "/kyc/",
-        "/profile",
-        "/profile/",
-        "/auth",
-        "/auth/",
-      ],
+      // Derived from the shared PRIVATE_ROUTES list so every private area —
+      // including /admin — is always disallowed for all user agents, with and
+      // without a trailing slash.
+      disallow: PRIVATE_ROUTES.flatMap((route) => [route, `${route}/`]),
     },
     sitemap: `${siteUrl()}/sitemap.xml`,
   };
