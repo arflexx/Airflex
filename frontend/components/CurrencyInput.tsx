@@ -126,7 +126,9 @@ export function CurrencyInput({
   const isInvalid = Boolean(validationMessage);
 
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const cleaned = sanitizeRawInput(e.target.value, decimalPlaces);
+    // The input renders thousands separators (e.g. "1,000,000"), so strip
+    // commas along with any other non-numeric characters before parsing.
+    const cleaned = sanitizeRawInput(e.target.value.replace(/,/g, ""), decimalPlaces);
     onChange(parseAmountString(cleaned, decimalPlaces));
   };
 
@@ -139,7 +141,7 @@ export function CurrencyInput({
    */
   const handlePaste = (e: ClipboardEvent<HTMLInputElement>) => {
     e.preventDefault();
-    const pasted = e.clipboardData.getData("text");
+    const pasted = e.clipboardData.getData("text").replace(/,/g, "");
     const cleaned = sanitizeRawInput(pasted, decimalPlaces);
     onChange(parseAmountString(cleaned, decimalPlaces));
   };

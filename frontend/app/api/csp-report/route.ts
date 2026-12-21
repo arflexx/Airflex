@@ -19,6 +19,17 @@ import { NextResponse } from "next/server";
 
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
 
+/**
+ * Backend endpoint that persists CSP violations for admin review.
+ * Overridable via env for tests / non-default deployments.
+ */
+const BACKEND_ADMIN_URL =
+  process.env.CSP_REPORT_BACKEND_URL ??
+  process.env.BACKEND_URL ??
+  "http://localhost:8000";
+
+const PERSIST_ENDPOINT = `${BACKEND_ADMIN_URL.replace(/\/$/, "")}/api/admin/csp-reports`;
+
 /** Minimum fields expected in a report-uri CSP report body. */
 interface CspReportBody {
   "document-uri"?: string;
@@ -57,6 +68,42 @@ function logViolation(fields: Record<string, unknown>): void {
   }
 }
 
+/**
+ * A normalized violation is considered valid when it identifies what was
+ * blocked (a directive and/or the blocked URI).
+ */
+function isValidViolation(v: Record<string, unknown>): boolean {
+  const directive = v["violated-directive"] ?? v["effective-directive"];
+  const blocked = v["blocked-uri"];
+  return Boolean(directive) || Boolean(blocked);
+}
+
+/**
+ * Forward a normalized violation to the backend for persistence.
+ * Failures are swallowed so the reporter never sees server errors.
+ */
+async function persistViolation(violation: Record<string, unknown>): Promise<void> {
+  try {
+    const response = await fetch(PERSIST_ENDPOINT, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ violation }),
+    });
+    if (!response.ok) {
+      console.warn(
+        JSON.stringify({ event: "csp_violation_persist_failed", status: response.status }),
+      );
+    }
+  } catch (err) {
+    console.warn(
+      JSON.stringify({
+        event: "csp_violation_persist_error",
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  }
+}
+
 export async function POST(request: Request): Promise<NextResponse> {
   try {
     const contentType = request.headers.get("content-type") ?? "";
@@ -70,16 +117,19 @@ export async function POST(request: Request): Promise<NextResponse> {
     try {
       parsed = JSON.parse(text);
     } catch {
-      // Unparseable body — drop silently.
-      return new NextResponse(null, { status: 204 });
+      // Unparseable body — malformed payload.
+      return new NextResponse(null, { status: 400 });
     }
 
     // report-uri format: { "csp-report": { ... } }
     if (isObject(parsed) && "csp-report" in parsed) {
       const report = parsed["csp-report"];
-      if (isObject(report)) {
-        logViolation(report as Record<string, unknown>);
+      if (!isObject(report) || !isValidViolation(report)) {
+        return new NextResponse(null, { status: 400 });
       }
+      const violation = report as Record<string, unknown>;
+      logViolation(violation);
+      await persistViolation(violation);
       return new NextResponse(null, { status: 204 });
     }
 
@@ -89,19 +139,28 @@ export async function POST(request: Request): Promise<NextResponse> {
       contentType.includes("application/reports+json")
     ) {
       const entries: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+      const violations: Record<string, unknown>[] = [];
       for (const entry of entries) {
         if (!isObject(entry)) continue;
         const typed = entry as ReportingApiEntry;
         if (typed.type !== "csp-violation") continue;
-        if (isObject(typed.body)) {
-          logViolation({ url: typed.url, age: typed.age, ...typed.body });
-        }
+        if (!isObject(typed.body)) continue;
+        const violation = { url: typed.url, age: typed.age, ...typed.body };
+        if (!isValidViolation(violation)) continue;
+        violations.push(violation);
+      }
+      if (violations.length === 0) {
+        return new NextResponse(null, { status: 400 });
+      }
+      for (const violation of violations) {
+        logViolation(violation);
+        await persistViolation(violation);
       }
       return new NextResponse(null, { status: 204 });
     }
 
-    // Unknown format — drop silently.
-    return new NextResponse(null, { status: 204 });
+    // Unknown format — malformed payload.
+    return new NextResponse(null, { status: 400 });
   } catch {
     // Never surface server errors to the reporter.
     return new NextResponse(null, { status: 204 });
