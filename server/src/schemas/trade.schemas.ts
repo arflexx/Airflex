@@ -66,6 +66,13 @@ export const createTradeSchema = z.object({
     .int("expiresInHours must be a whole number")
     .min(1, "minimum expiry is 1 hour")
     .max(168, "maximum expiry is 7 days (168 hours)"),
+
+  /**
+   * Optional contract address the client wants to target. When provided it
+   * must match one of the known deployed contract addresses; unknown addresses
+   * are rejected with 400. When omitted the route uses ESCROW_CONTRACT_ID.
+   */
+  contractAddress: z.string().optional(),
 });
 
 export type CreateTradeInput = z.infer<typeof createTradeSchema>;

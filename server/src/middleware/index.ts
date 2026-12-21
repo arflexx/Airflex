@@ -21,7 +21,8 @@ export function applyMiddleware(app: Express): void {
         : "dev :request-id"
     )
   );
-  app.use(express.json({ limit: "10kb" }));
-  app.use(express.urlencoded({ extended: false, limit: "10kb" }));
+  const bodyLimit = process.env["MAX_BODY_SIZE"] ?? "1mb";
+  app.use(express.json({ limit: bodyLimit }));
+  app.use(express.urlencoded({ extended: false, limit: bodyLimit }));
   app.use(apiVersion);
 }

@@ -111,3 +111,26 @@ if (!MARKETPLACE_CONTRACT_ID) {
       "Set MARKETPLACE_CONTRACT_ID in server/.env or deploy the contract first."
   );
 }
+
+// ---------------------------------------------------------------------------
+// Contract address validation helper
+// ---------------------------------------------------------------------------
+
+/**
+ * Set of all known deployed contract addresses (escrow + marketplace).
+ * Populated at startup from the resolved IDs above, so it stays consistent
+ * with whatever env vars or deployments.json provided them.
+ */
+export const KNOWN_CONTRACT_ADDRESSES: ReadonlySet<string> = new Set(
+  [ESCROW_CONTRACT_ID, MARKETPLACE_CONTRACT_ID].filter(Boolean)
+);
+
+/**
+ * Returns true if `address` matches one of the known deployed contract
+ * addresses. Trade creation returns 400 for any address that fails this check.
+ */
+export function isKnownContract(address: string): boolean {
+  if (!address) return false;
+  return KNOWN_CONTRACT_ADDRESSES.has(address);
+}
+

@@ -35,6 +35,7 @@ export {
   auditLogQuerySchema,
   updateKycStatusSchema,
   adminUsersQuerySchema,
+  patchKycSchema,
   AUDIT_ACTIONS,
   AUDIT_TARGET_TYPES,
   type ResolveDisputeInput,
@@ -42,6 +43,7 @@ export {
   type AuditLogQueryInput,
   type UpdateKycStatusInput,
   type AdminUsersQueryInput,
+  type PatchKycInput,
   type AuditAction,
   type AuditTargetType,
 } from "./admin.schemas";

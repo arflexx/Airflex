@@ -27,6 +27,7 @@ import { NotificationService } from "../services/notifications";
 import { asyncHandler } from "../utils/asyncHandler";
 import { TradeErrorCode, type TradeOffer } from "../types/trade";
 import { rateLimitTrade } from "../middleware/rateLimitTrade";
+import { isKnownContract, ESCROW_CONTRACT_ID } from "../config/contracts";
 import {
   createTradeSchema,
   buyTradeSchema,
@@ -272,7 +273,7 @@ router.post(
   rateLimitTrade,
   validate(createTradeSchema),
   tracedStage("create", async (req, res) => {
-    const { assetType, amount, expiresInHours } = req.body as CreateTradeInput;
+    const { assetType, amount, expiresInHours, contractAddress } = req.body as CreateTradeInput;
     const { sub: sellerId, stellarPublicKey } = (req as unknown as AuthenticatedRequest).user;
 
     const rawIdempotencyKey = req.header("idempotency-key");
@@ -311,6 +312,16 @@ router.post(
           "KYC verification is required before creating a trade listing. " +
           "Submit your KYC documents via POST /api/kyc/submit.",
         code: TradeErrorCode.KYC_REQUIRED,
+      });
+      return;
+    }
+
+    // Validate contract address if provided, otherwise use the known escrow contract.
+    const targetContract = contractAddress ?? ESCROW_CONTRACT_ID;
+    if (!isKnownContract(targetContract)) {
+      res.status(400).json({
+        error: "Unknown contract address. Only known deployed contract addresses are accepted.",
+        code: TradeErrorCode.INVALID_QUERY,
       });
       return;
     }
