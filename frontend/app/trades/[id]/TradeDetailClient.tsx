@@ -14,7 +14,7 @@ import {
 } from "../../lib/signing";
 import { clearSessionKey } from "../../lib/stellarSession";
 import { Button } from "../../../components/ui/Button";
-import { Badge } from "../../../components/ui/Badge";
+import { Badge, type BadgeStatusVariant } from "../../../components/ui/Badge";
 import { Spinner } from "../../../components/ui/Spinner";
 import { Card } from "../../../components/ui/Card";
 import { Toast } from "../../../components/ui/Toast";
@@ -35,6 +35,19 @@ function formatAssetType(raw: string): string {
     .split("_")
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
     .join(" ");
+}
+
+/** Maps a trade status to its Badge variant. */
+function toBadgeVariant(status: TradeOffer["status"]): BadgeStatusVariant {
+  switch (status) {
+    case "Active":
+      return "Open";
+    case "Locked":
+    case "Completed":
+    case "Cancelled":
+    case "Disputed":
+      return status;
+  }
 }
 
 function AssetBadge({ assetType }: { assetType: string }) {
@@ -455,7 +468,7 @@ export default function TradeDetailClient({ trade }: Props) {
         {/* Coloured header strip */}
         <div className="flex items-center justify-between gap-3 bg-violet-50 px-5 py-4 border-b border-violet-100 dark:bg-violet-900/20 dark:border-violet-800">
           <AssetBadge assetType={trade.asset_type} />
-          <Badge variant={displayStatus === "Active" ? "Open" : (displayStatus as any)} />
+          <Badge variant={toBadgeVariant(displayStatus)} />
         </div>
 
         {/* Detail rows */}
