@@ -13,7 +13,7 @@ import {
   ProfileDetailsSkeleton,
   TradeHistorySkeleton,
   ProfileWalletSkeleton,
-  ProfilePageSkeleton,
+  ProfileSkeleton,
 } from "./skeletons";
 
 // ---------------------------------------------------------------------------
@@ -476,7 +476,7 @@ export default function ProfilePage() {
   // Loading / auth gate
   // -------------------------------------------------------------------------
   if (!authChecked) {
-    return <ProfilePageSkeleton />;
+    return <ProfileSkeleton />;
   }
 
   // -------------------------------------------------------------------------
