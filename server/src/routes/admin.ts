@@ -838,4 +838,49 @@ router.all(["/audit-logs", "/audit-logs/:id"], (req, res, next) => {
   res.status(405).json({ error: "Audit logs are immutable" });
 });
 
+// ---------------------------------------------------------------------------
+// GET /api/v1/admin/permissions  (super_admin only)
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns all defined AdminPermission keys and their string values so the
+ * frontend admin console can display the full permission catalogue without
+ * hardcoding it.
+ *
+ * Response shape:
+ *   {
+ *     permissions: [
+ *       { key: "TRADES_VIEW", value: "trades.view" },
+ *       ...
+ *     ]
+ *   }
+ *
+ * Restricted to super_admin: permission metadata is part of the security
+ * model; regular admins must not be able to enumerate what they don't have.
+ */
+router.get(
+  "/permissions",
+  authenticate,
+  authorize("super_admin"),
+  (_req, res) => {
+    // AdminPermission is a const enum — values are inlined at compile time.
+    // We reconstruct the catalogue from the string values directly so this
+    // route works at runtime without reflection tricks.
+    const permissionCatalogue: Array<{ key: string; value: string }> = [
+      { key: "QUEUES_VIEW",        value: AdminPermission.QUEUES_VIEW },
+      { key: "TRADES_VIEW",        value: AdminPermission.TRADES_VIEW },
+      { key: "TRADES_RESOLVE",     value: AdminPermission.TRADES_RESOLVE },
+      { key: "USERS_VIEW",         value: AdminPermission.USERS_VIEW },
+      { key: "USERS_KYC_APPROVE",  value: AdminPermission.USERS_KYC_APPROVE },
+      { key: "FRAUD_FLAGS_VIEW",   value: AdminPermission.FRAUD_FLAGS_VIEW },
+      { key: "FRAUD_FLAGS_REVIEW", value: AdminPermission.FRAUD_FLAGS_REVIEW },
+      { key: "WEBHOOKS_VIEW",      value: AdminPermission.WEBHOOKS_VIEW },
+      { key: "WEBHOOKS_REPLAY",    value: AdminPermission.WEBHOOKS_REPLAY },
+      { key: "AUDIT_LOGS_VIEW",    value: AdminPermission.AUDIT_LOGS_VIEW },
+    ];
+
+    res.status(200).json({ permissions: permissionCatalogue });
+  }
+);
+
 export default router;

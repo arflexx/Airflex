@@ -251,6 +251,61 @@ router.get(
 );
 
 // ---------------------------------------------------------------------------
+// POST /api/v1/admin/analytics/events  (admin only)
+// ---------------------------------------------------------------------------
+
+/**
+ * Records a single platform analytics event in the analytics_events table.
+ *
+ * Body: { event_type: string; user_id?: string; metadata?: object }
+ *
+ * Returns 201 on success. Returns 409 Conflict when the same
+ * (event_type, user_id, second) combination already exists, as enforced by
+ * the unique index added in migration 023_analytics_event_index.sql. This
+ * prevents duplicate events (retries, double-submits) from skewing metrics.
+ *
+ * Postgres unique-violation SQLSTATE: 23505.
+ */
+router.post(
+  "/analytics/events",
+  authenticate,
+  authorize("admin"),
+  async (req, res) => {
+    const { event_type, user_id = null, metadata = {} } = req.body as {
+      event_type?: unknown;
+      user_id?: unknown;
+      metadata?: unknown;
+    };
+
+    if (typeof event_type !== "string" || !event_type.trim()) {
+      res.status(400).json({ error: "event_type is required and must be a non-empty string" });
+      return;
+    }
+
+    try {
+      const { rows } = await pool.query<{ id: string; created_at: string }>(
+        `INSERT INTO analytics_events (event_type, user_id, metadata)
+         VALUES ($1, $2, $3)
+         RETURNING id, created_at`,
+        [event_type.trim(), user_id ?? null, JSON.stringify(metadata ?? {})]
+      );
+
+      res.status(201).json({ data: rows[0] });
+    } catch (err: unknown) {
+      // Postgres unique-violation
+      if (
+        err instanceof Error &&
+        (err as Error & { code?: string }).code === "23505"
+      ) {
+        res.status(409).json({ error: "Duplicate analytics event" });
+        return;
+      }
+      throw err;
+    }
+  }
+);
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
