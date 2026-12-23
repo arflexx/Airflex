@@ -664,7 +664,7 @@ router.post(
   asyncHandler(tracedStage("dispute", async (req, res) => {
     const { id } = req.params;
     const { sub: userId } = (req as unknown as AuthenticatedRequest).user;
-    const { reason } = req.body as DisputeInput;
+    const { reason, details } = req.body as DisputeInput;
 
     // Fetch the trade offer
     const { rows: tradeRows } = await pool.query<TradeOffer>(
@@ -726,11 +726,13 @@ router.post(
       tradeId: id,
       initiatorId: userId,
       counterpartyId: userId === trade.seller_id ? trade.buyer_id : trade.seller_id,
-      reason: reason.trim(),
+      reason: reason,
+      details: details?.trim(),
     });
     void NotificationService.sendToAdmins("DISPUTE_FILED", {
       tradeId: id,
-      reason: reason.trim(),
+      reason: reason,
+      ...(details ? { details: details.trim() } : {}),
     });
 
     res.status(200).json({
