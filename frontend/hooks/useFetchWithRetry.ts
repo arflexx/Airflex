@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef } from "react";
 import { ApiError } from "../lib/apiFetch";
+import { dedupe } from "../lib/apiCache";
 
 export interface UseFetchWithRetryOptions {
   maxAttempts?: number;
@@ -9,6 +10,8 @@ export interface UseFetchWithRetryOptions {
   maxDelay?: number;
   jitter?: boolean;
   onRetry?: (attempt: number, error: Error) => void;
+  /** Hooks with the same key share one in-flight request. */
+  dedupeKey?: string;
 }
 
 /**
@@ -36,6 +39,7 @@ export function useFetchWithRetry<T>(
     maxDelay = 10000,
     jitter = true,
     onRetry,
+    dedupeKey,
   } = options;
 
   const [data, setData] = useState<T | null>(null);
@@ -74,7 +78,7 @@ export function useFetchWithRetry<T>(
       }
 
       try {
-        const result = await fetchFn();
+        const result = await (dedupeKey ? dedupe(`hook:${dedupeKey}`, fetchFn) : fetchFn());
         setData(result);
         setIsLoading(false);
         setAttempt(maxAttempts);
@@ -131,7 +135,7 @@ export function useFetchWithRetry<T>(
         timeoutRef.current = null;
       }
     };
-  }, [fetchFn, maxAttempts, initialDelay, maxDelay, jitter, onRetry]);
+  }, [fetchFn, maxAttempts, initialDelay, maxDelay, jitter, onRetry, dedupeKey]);
 
   const abort = () => {
     abortController.current?.abort();
