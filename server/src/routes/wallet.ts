@@ -1,7 +1,7 @@
 import { Router } from "express";
 import pool from "../db";
 import { authenticate, AuthenticatedRequest } from "../middleware/authenticate";
-import { decryptSecret, getWalletBalance } from "../services/stellar";
+import { decryptSecret, getWalletBalance, isValidStellarAddress } from "../services/stellar";
 import {
   executeIdempotentWithdrawal,
   executeIdempotentDeposit,
@@ -426,7 +426,19 @@ router.post(
       return;
     }
 
-    const { amount } = req.body as { amount?: unknown };
+    const { amount, stellarAddress } = req.body as {
+      amount?: unknown;
+      stellarAddress?: unknown;
+    };
+
+    // Validate Stellar address when provided (issue #822).
+    if (stellarAddress !== undefined) {
+      if (typeof stellarAddress !== "string" || !isValidStellarAddress(stellarAddress)) {
+        res.status(400).json({ message: "Invalid Stellar address" });
+        return;
+      }
+    }
+
     const amountNum = parseFloat(String(amount));
     if (!amount || isNaN(amountNum) || amountNum <= 0) {
       res.status(400).json({ error: "amount must be a positive number" });

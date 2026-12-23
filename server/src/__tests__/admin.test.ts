@@ -149,3 +149,65 @@ describe("Admin routes", () => {
     expect(auditRows[0]?.action).toBe("kyc.approved");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #821 — GET /admin/stats endpoint (integration test)
+// ---------------------------------------------------------------------------
+
+describe("GET /admin/stats (#821)", () => {
+  let dbAvailable = false;
+  let adminToken: string;
+  let regularUserToken: string;
+
+  beforeAll(async () => {
+    try {
+      await pool.query("SELECT 1");
+      dbAvailable = true;
+    } catch {
+      console.warn("DB unavailable, skipping /admin/stats integration tests.");
+      return;
+    }
+
+    const adminId = uuidv4();
+    await pool.query(
+      `INSERT INTO users (id, phone, referral_code, role) VALUES ($1, $2, $3, $4)`,
+      [adminId, "+10000000050", "STATSADMIN50", "admin"]
+    ).catch(() => { /* user may already exist from prior test */ });
+    adminToken = jwt.sign({ sub: adminId }, process.env["JWT_SECRET"]!, { expiresIn: "1h" });
+
+    const regularId = uuidv4();
+    await pool.query(
+      `INSERT INTO users (id, phone, referral_code, role) VALUES ($1, $2, $3, $4)`,
+      [regularId, "+10000000051", "STATSUSER51", "user"]
+    ).catch(() => {});
+    regularUserToken = jwt.sign({ sub: regularId }, process.env["JWT_SECRET"]!, { expiresIn: "1h" });
+  });
+
+  it("returns 401 without a token", async () => {
+    if (!dbAvailable) return;
+    const res = await request(app).get("/api/v1/admin/stats");
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 403 for a non-admin user", async () => {
+    if (!dbAvailable) return;
+    const res = await request(app)
+      .get("/api/v1/admin/stats")
+      .set("Authorization", `Bearer ${regularUserToken}`);
+    expect(res.status).toBe(403);
+  });
+
+  it("returns summary stats for an admin user (200)", async () => {
+    if (!dbAvailable) return;
+    const res = await request(app)
+      .get("/api/v1/admin/stats")
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(res.status).toBe(200);
+    expect(typeof res.body.totalUsers).toBe("number");
+    expect(typeof res.body.activeTrades).toBe("number");
+    expect(typeof res.body.totalVolumeNgn).toBe("number");
+    expect(typeof res.body.pendingKyc).toBe("number");
+  });
+});
+

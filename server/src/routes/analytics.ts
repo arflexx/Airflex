@@ -10,10 +10,10 @@
  *   GET /api/v1/admin/analytics/overview           — platform-level metrics
  *   GET /api/v1/admin/analytics/trades/timeseries  — daily trade counts + volume
  *   GET /api/v1/admin/analytics/assets             — per-asset-type breakdown
+ *   GET /api/v1/admin/analytics?groupBy=asset      — trade volume per asset type (issue #824)
+ *   GET /api/v1/admin/stats                        — summary stats for admin dashboard (issue #821)
  *
- * All queries hit the indexes added in migrations/003_analytics.sql
- * (trade_offers(created_at), trade_offers(status, created_at),
- * trade_offers(asset_type)).
+ * All queries hit the indexes added in migration 012 and 022.
  */
 
 import { Router } from "express";
@@ -37,17 +37,6 @@ const ANALYTICS_CACHE_TTL_SECONDS = 5 * 60;
 
 /**
  * Quick-summary metrics for the admin dashboard header cards.
- *
- * Returns a flat object that the frontend can render without any additional
- * transformation:
- *   totalUsers       — all-time registered user count
- *   openTrades       — trades currently in Active status
- *   lockedTrades     — trades currently in Locked (escrow held) status
- *   completedTrades  — all-time completed trades
- *   disputedTrades   — trades currently in Disputed status
- *   totalVolume      — sum of amounts for all Completed trades
- *
- * Cached for 5 minutes alongside the other analytics routes.
  */
 router.get(
   "/metrics",
@@ -153,13 +142,99 @@ router.get(
 );
 
 // ---------------------------------------------------------------------------
+// GET /api/v1/admin/analytics?groupBy=asset  (admin only, issue #824)
+// ---------------------------------------------------------------------------
+
+/**
+ * When `?groupBy=asset` is supplied, returns trade volume and count broken
+ * down by asset type (e.g. USDC, XLM, MTN_AIRTIME). Without groupBy the
+ * endpoint returns aggregate platform-level totals — same shape as
+ * /analytics/overview but accessible via this path as well.
+ *
+ * Response (groupBy=asset):
+ *   { data: [{ assetType, tradeCount, volume }, …] }
+ *
+ * Response (no groupBy):
+ *   { data: { totalTrades, tradeVolume } }
+ */
+router.get(
+  "/analytics",
+  authenticate,
+  authorize("admin"),
+  async (req, res) => {
+    const groupBy = typeof req.query.groupBy === "string" ? req.query.groupBy : undefined;
+
+    if (groupBy !== undefined && groupBy !== "asset") {
+      res.status(400).json({
+        error: "Invalid groupBy value. Supported values: asset",
+      });
+      return;
+    }
+
+    if (groupBy === "asset") {
+      // Per-asset breakdown — uses idx_trade_offers_asset_amount (migration 022).
+      const data = await cache.remember(
+        "analytics:by-asset",
+        ANALYTICS_CACHE_TTL_SECONDS,
+        async () => {
+          const { rows } = await pool.query<{
+            assetType: string;
+            tradeCount: string;
+            volume: string;
+          }>(
+            `SELECT asset_type                                AS "assetType",
+                    COUNT(*)                                  AS "tradeCount",
+                    COALESCE(SUM(amount), 0)                  AS volume
+             FROM trade_offers
+             GROUP BY asset_type
+             ORDER BY SUM(amount) DESC NULLS LAST, asset_type ASC`
+          );
+
+          return rows.map((row) => ({
+            assetType: row.assetType,
+            tradeCount: Number(row.tradeCount),
+            volume: Math.round((Number(row.volume) + Number.EPSILON) * 100) / 100,
+          }));
+        }
+      );
+
+      res.status(200).json({ data });
+      return;
+    }
+
+    // Ungrouped: flat platform totals.
+    const data = await cache.remember(
+      "analytics:totals",
+      ANALYTICS_CACHE_TTL_SECONDS,
+      async () => {
+        const { rows } = await pool.query<{
+          totalTrades: string;
+          tradeVolume: string | null;
+        }>(
+          `SELECT COUNT(*)                                   AS "totalTrades",
+                  COALESCE(SUM(amount), 0)                   AS "tradeVolume"
+           FROM trade_offers`
+        );
+
+        const row = rows[0]!;
+        return {
+          totalTrades: Number(row.totalTrades),
+          tradeVolume: Math.round((Number(row.tradeVolume ?? 0) + Number.EPSILON) * 100) / 100,
+        };
+      }
+    );
+
+    res.status(200).json({ data });
+  }
+);
+
+// ---------------------------------------------------------------------------
 // GET /api/v1/admin/analytics/trades/timeseries  (admin only)
 // ---------------------------------------------------------------------------
 
 /**
  * Daily trade counts and volume for the range [?from, ?to]. Dates default to
- * the last 30 days. The range is inclusive of full days: `to` is treated as
- * the end of its day, so a trade on 2026-08-01 is included when to=2026-08-01.
+ * the last 30 days.
  */
 router.get(
   "/analytics/trades/timeseries",
@@ -213,8 +288,7 @@ router.get(
 // ---------------------------------------------------------------------------
 
 /**
- * Trade counts and volume grouped by asset_type (e.g. MTN_AIRTIME), ordered
- * by volume so the biggest markets are listed first.
+ * Trade counts and volume grouped by asset_type, ordered by volume descending.
  */
 router.get(
   "/analytics/assets",
@@ -251,17 +325,66 @@ router.get(
 );
 
 // ---------------------------------------------------------------------------
+// GET /api/v1/admin/stats  (admin only, issue #821)
+// ---------------------------------------------------------------------------
+
+/**
+ * Summary statistics for the admin dashboard:
+ *   totalUsers      — all-time registered user count
+ *   activeTrades    — trades currently in Active or Locked status
+ *   totalVolumeNgn  — sum of amounts (NGN) across all Completed trades
+ *   pendingKyc      — users with kyc_status = 'pending'
+ *
+ * Cached alongside other analytics responses.
+ */
+router.get(
+  "/stats",
+  authenticate,
+  authorize("admin"),
+  async (_req, res) => {
+    const data = await cache.remember(
+      "analytics:stats",
+      ANALYTICS_CACHE_TTL_SECONDS,
+      async () => {
+        const { rows } = await pool.query<{
+          totalUsers: string;
+          activeTrades: string;
+          totalVolumeNgn: string | null;
+          pendingKyc: string;
+        }>(
+          `SELECT
+             (SELECT COUNT(*) FROM users)                                             AS "totalUsers",
+             (SELECT COUNT(*) FROM trade_offers
+               WHERE status IN ('Active', 'Locked'))                                 AS "activeTrades",
+             (SELECT COALESCE(SUM(amount), 0) FROM trade_offers
+               WHERE status = 'Completed')                                           AS "totalVolumeNgn",
+             (SELECT COUNT(*) FROM users WHERE kyc_status = 'pending')               AS "pendingKyc"`
+        );
+
+        const row = rows[0]!;
+        return {
+          totalUsers:     Number(row.totalUsers),
+          activeTrades:   Number(row.activeTrades),
+          totalVolumeNgn: Math.round((Number(row.totalVolumeNgn ?? 0) + Number.EPSILON) * 100) / 100,
+          pendingKyc:     Number(row.pendingKyc),
+        };
+      }
+    );
+
+    res.status(200).json(data);
+  }
+);
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Date-only ISO string N days before today, in server-local time. */
 function defaultFrom(now: Date): string {
   const d = new Date(now);
   d.setDate(d.getDate() - (ANALYTICS_DEFAULT_WINDOW_DAYS - 1));
   return toDateOnly(d);
 }
 
-/** Date-only ISO string for today. */
 function defaultTo(now: Date): string {
   return toDateOnly(now);
 }
