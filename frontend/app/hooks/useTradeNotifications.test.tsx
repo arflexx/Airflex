@@ -37,6 +37,11 @@ class FakeEventSource {
     FakeEventSource.instances.push(this);
   }
 
+  addEventListener(
+    _type: string,
+    _listener: EventListenerOrEventListenerObject,
+  ): void {}
+
   close(): void {
     this.closed = true;
   }

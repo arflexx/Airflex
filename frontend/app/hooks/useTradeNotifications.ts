@@ -69,6 +69,21 @@ const MAX_TRAY_ENTRIES = 50;
 const STORAGE_KEY = "airflex.notifications";
 
 /**
+ * SSE event names that carry a trade status change.
+ *
+ * The server emits named events (`trade_completed`, `trade_disputed`,
+ * `trade_resolved`). `trade_status` and `trade_updated` are kept for clients
+ * and streams that use the generic update name.
+ */
+const TRADE_EVENT_NAMES = [
+  "trade_status",
+  "trade_updated",
+  "trade_completed",
+  "trade_disputed",
+  "trade_resolved",
+] as const;
+
+/**
  * Exponential backoff with jitter.
  *
  * The schedule doubles from `BASE_DELAY_MS` and is capped at `MAX_DELAY_MS`:
@@ -183,21 +198,41 @@ export function useTradeNotifications(
         setConnectionState("open");
       };
 
-      source.onmessage = (event: MessageEvent<string>) => {
-        if (cancelled) return;
+      const handleTradeEvent = (rawData: string): void => {
         try {
-          const payload = JSON.parse(event.data) as {
+          const payload = JSON.parse(rawData) as {
             type?: string;
             tradeId?: string;
             newStatus?: string;
+            status?: string;
           };
-          if (payload.type === "trade_status" && payload.tradeId && payload.newStatus) {
-            push(payload.tradeId, payload.newStatus);
-          }
+          const newStatus = payload.newStatus ?? payload.status;
+          if (!payload.tradeId || !newStatus) return;
+
+          const isTradeEvent =
+            !payload.type ||
+            (TRADE_EVENT_NAMES as readonly string[]).includes(payload.type);
+          if (!isTradeEvent) return;
+
+          push(payload.tradeId, newStatus.toLowerCase());
         } catch {
           // A malformed frame is not worth dropping the stream over.
         }
       };
+
+      source.onmessage = (event: MessageEvent<string>) => {
+        if (cancelled) return;
+        handleTradeEvent(event.data);
+      };
+
+      // Named SSE events are delivered only to listeners registered for that
+      // exact event name; `onmessage` receives only unnamed frames.
+      for (const eventName of TRADE_EVENT_NAMES) {
+        source.addEventListener(eventName, (event) => {
+          if (cancelled) return;
+          handleTradeEvent((event as MessageEvent<string>).data);
+        });
+      }
 
       source.onerror = () => {
         if (cancelled) return;
