@@ -29,7 +29,7 @@ app.use("/api/v1/profile", profileRouter);
 
 describe("GET /api/v1/profile", () => {
   const userId = "11111111-1111-1111-1111-111111111111";
-  const token = jwt.sign({ sub: userId, role: "user" }, JWT_SECRET, { expiresIn: "1h" });
+  const token = jwt.sign({ sub: userId, role: "user" }, JWT_SECRET, { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" });
 
   beforeEach(() => {
     mockQuery.mockReset();
@@ -122,7 +122,7 @@ describe("GET /api/v1/profile", () => {
 
 describe("PATCH /api/v1/profile", () => {
   const userId = "11111111-1111-1111-1111-111111111111";
-  const token = jwt.sign({ sub: userId, role: "user" }, JWT_SECRET, { expiresIn: "1h" });
+  const token = jwt.sign({ sub: userId, role: "user" }, JWT_SECRET, { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" });
 
   beforeEach(() => {
     mockQuery.mockReset();
@@ -231,7 +231,7 @@ describe("PATCH /api/v1/profile", () => {
 
 describe("PUT /api/v1/profile", () => {
   const userId = "11111111-1111-1111-1111-111111111111";
-  const token = jwt.sign({ sub: userId, role: "user" }, JWT_SECRET, { expiresIn: "1h" });
+  const token = jwt.sign({ sub: userId, role: "user" }, JWT_SECRET, { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" });
 
   beforeEach(() => {
     mockQuery.mockReset();

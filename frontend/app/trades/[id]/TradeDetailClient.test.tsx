@@ -41,12 +41,14 @@ jest.mock("../../../lib/apiFetch", () => {
 // ToastProvider renders through a portal and auto-dismisses on a timer this
 // suite doesn't need to manage — assert directly against the ToastContext
 // consumer instead via a minimal stand-in provider.
-const toastError = jest.fn();
+const mockToastError = jest.fn();
 jest.mock("../../../components/ToastProvider", () => {
   const React = require("react");
   const ToastContext = React.createContext({
     success: jest.fn(),
-    error: toastError,
+    // Wrapped so the factory doesn't read the const before it is initialised
+    // (jest.mock is hoisted above it).
+    error: (...args: unknown[]) => mockToastError(...args),
     info: jest.fn(),
     warning: jest.fn(),
   });
@@ -118,7 +120,7 @@ describe("TradeDetailClient optimistic buy (#612)", () => {
     await waitFor(() => expect(screen.getByText("Open")).toBeInTheDocument());
 
     expect(screen.queryByText("Locked")).not.toBeInTheDocument();
-    expect(toastError).toHaveBeenCalledWith("Trade already locked");
+    expect(mockToastError).toHaveBeenCalledWith("Trade already locked");
     expect(screen.getByRole("alert")).toHaveTextContent("Trade already locked");
   });
 

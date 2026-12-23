@@ -449,8 +449,25 @@ export const openApiDocument = {
                 type: "string",
                 example: "K7QM2XWTHN4PZR8C",
               },
+              display_handle: {
+                type: ["string", "null"],
+                nullable: true,
+                description:
+                  "User-chosen display handle (issue #829). Null when the user has not set one.",
+                example: "@airflex_trader",
+              },
             },
           },
+        },
+      },
+      ReferralStatsResponse: {
+        type: "object",
+        required: ["referralCode", "totalReferrals", "verifiedReferrals", "totalRewardsCredited"],
+        properties: {
+          referralCode: { type: "string", example: "AIR77REF" },
+          totalReferrals: { type: "integer", example: 10 },
+          verifiedReferrals: { type: "integer", example: 7 },
+          totalRewardsCredited: { type: "number", example: 350 },
         },
       },
       ProfileTradesResponse: {
@@ -1272,6 +1289,52 @@ export const openApiDocument = {
           "401": { $ref: "#/components/responses/Unauthorized" },
           "404": { $ref: "#/components/responses/NotFound" },
           "422": { $ref: "#/components/responses/UnprocessableEntity" },
+          "500": { $ref: "#/components/responses/InternalError" },
+        },
+      },
+    },
+    "/api/v1/trades/{id}/cancel": {
+      post: {
+        tags: ["Trades"],
+        summary: "Seller cancels a trade (issue #820)",
+        description:
+          "Cancels an Active or Locked trade. Only the seller may call this. If the trade is Locked, the buyer receives a `trade_seller_cancelled` notification and an on-chain refund is enqueued.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "id",
+            in: "path",
+            required: true,
+            schema: { type: "string", format: "uuid" },
+          },
+        ],
+        responses: {
+          "200": {
+            description: "Trade cancelled.",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    message: { type: "string", example: "Trade cancelled." },
+                    data: { $ref: "#/components/schemas/TradeOffer" },
+                  },
+                },
+              },
+            },
+          },
+          "400": { $ref: "#/components/responses/UnprocessableEntity" },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "403": { $ref: "#/components/responses/Forbidden" },
+          "404": { $ref: "#/components/responses/NotFound" },
+          "409": {
+            description: "Trade status changed concurrently.",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ErrorResponse" },
+              },
+            },
+          },
           "500": { $ref: "#/components/responses/InternalError" },
         },
       },
@@ -2117,6 +2180,58 @@ export const openApiDocument = {
         },
       },
     },
+    "/api/v1/referrals": {
+      get: {
+        tags: ["Referrals"],
+        summary: "Get own referral stats",
+        description: "Returns the authenticated user's referral code, total referral counts, and total rewards credited (issue #818).",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          "200": {
+            description: "Referral statistics.",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ReferralStatsResponse" },
+                example: {
+                  referralCode: "AIR77REF",
+                  totalReferrals: 10,
+                  verifiedReferrals: 7,
+                  totalRewardsCredited: 350,
+                },
+              },
+            },
+          },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "500": { $ref: "#/components/responses/InternalError" },
+        },
+      },
+    },
+    "/api/v1/referrals/stats": {
+      get: {
+        tags: ["Referrals"],
+        summary: "Get own referral stats (alias)",
+        description: "Alias for GET /api/v1/referrals. Kept for backwards compatibility (issue #818).",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          "200": {
+            description: "Referral statistics.",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ReferralStatsResponse" },
+                example: {
+                  referralCode: "AIR77REF",
+                  totalReferrals: 10,
+                  verifiedReferrals: 7,
+                  totalRewardsCredited: 350,
+                },
+              },
+            },
+          },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "500": { $ref: "#/components/responses/InternalError" },
+        },
+      },
+    },
   },
 
   tags: [
@@ -2124,6 +2239,7 @@ export const openApiDocument = {
     { name: "Auth", description: "OTP-based phone authentication" },
     { name: "Trades", description: "P2P trade offer marketplace" },
     { name: "Wallet", description: "Stellar wallet and Paystack withdrawals" },
+    { name: "Referrals", description: "Referral programme statistics and rewards" },
     { name: "Profile", description: "User profile and account management" },
     { name: "Events", description: "Real-time Server-Sent Events stream" },
     { name: "Admin", description: "Platform administration and monitoring" },
@@ -2171,6 +2287,7 @@ const routeCoverageOperations: Record<string, string[]> = {
   "/api/v1/admin/trades/{id}/resolve": ["post"],
   "/api/v1/admin/users": ["get"],
   "/api/v1/admin/users/{phone}": ["get"],
+  "/api/v1/admin/users/{id}/kyc": ["patch"],
   "/api/v1/admin/webhooks": ["get"],
   "/api/v1/admin/webhooks/{id}/replay": ["post"],
   "/api/v1/auth/revoke": ["post"],
@@ -2179,15 +2296,20 @@ const routeCoverageOperations: Record<string, string[]> = {
   "/api/v1/rates": ["get"],
   "/api/v1/referrals": ["get"],
   "/api/v1/referrals/stats": ["get"],
+  "/api/v1/profile/phone/confirm": ["post"],
+  "/api/v1/profile/phone/request": ["post"],
   "/api/v1/test-async-error": ["get"],
   "/api/v1/trades/{id}/dispute": ["post"],
   "/api/v1/trades/{id}/rate": ["post"],
   "/api/v1/users/{id}/ratings": ["get"],
   "/api/v1/wallet/unlock": ["post"],
+  "/api/v1/wallet/deposit": ["post"],
   "/api/v1/webhooks/paystack": ["post"],
   "/api/v1/webhooks/stellar": ["post"],
   "/api/kyc/submit": ["post"],
   "/api/admin/fraud-flags/{id}": ["patch"],
+  "/api/admin/users/{id}/kyc": ["patch"],
+  "/api/trades/{id}/cancel": ["post"],
   "/api/admin/trades/{id}/resolve": ["post"],
   "/api/admin/webhooks/{id}/replay": ["post"],
 };

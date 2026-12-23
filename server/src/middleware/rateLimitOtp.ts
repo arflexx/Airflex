@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 
 import { pool } from "../db/pool";
-import { getOtpLockout } from "../services/cache";
+import { cache } from "../services/cache";
 
 /**
  * Per-identifier and per-IP rate limit for OTP requests.
@@ -169,6 +169,50 @@ export async function enforceOtpRateLimit(
   }
 }
 
+// ---------------------------------------------------------------------------
+// OTP verification lockout (issue #632)
+// ---------------------------------------------------------------------------
+
+/** Consecutive failed OTP verifications that lock an identifier. */
+export const OTP_MAX_FAILED_ATTEMPTS = 5;
+
+/** How long a locked identifier stays locked, in seconds (30 minutes). */
+export const OTP_LOCKOUT_SECONDS = 30 * 60;
+
+/** Cache key holding the consecutive-failure counter for `identifier`. */
+export function otpFailureKey(identifier: string): string {
+  return `otp:failures:${identifier}`;
+}
+
+/** Cache key holding the lock expiry (ms since epoch) for `identifier`. */
+export function otpLockKey(identifier: string): string {
+  return `otp:lock:${identifier}`;
+}
+
+/**
+ * Records a failed OTP verification and returns the new consecutive-failure
+ * count. Reaching {@link OTP_MAX_FAILED_ATTEMPTS} locks the identifier for
+ * {@link OTP_LOCKOUT_SECONDS}.
+ */
+export async function recordFailedOtpAttempt(identifier: string): Promise<number> {
+  const { failures } = await cache.recordOtpFailure(
+    identifier,
+    OTP_MAX_FAILED_ATTEMPTS,
+    OTP_LOCKOUT_SECONDS
+  );
+  return failures;
+}
+
+/** Clears the failure counter and any lock after a successful verification. */
+export async function resetOtpFailures(identifier: string): Promise<void> {
+  await cache.clearOtpFailures(identifier);
+}
+
+/** Lock expiry (ms since epoch) for `identifier`, or null when not locked. */
+export async function getOtpLockExpiry(identifier: string): Promise<number | null> {
+  return cache.getOtpLock(identifier);
+}
+
 /**
  * Express middleware enforcing the OTP verification lockout.
  *
@@ -185,18 +229,18 @@ export async function enforceOtpLockout(
   res: Response
 ): Promise<boolean> {
   try {
-    const lock = await getOtpLockout(identifier);
-    if (!lock.locked) {
+    const expiresAt = await getOtpLockExpiry(identifier);
+    if (expiresAt === null) {
       return true;
     }
 
-    const retryAfterSeconds = Math.max(1, Math.ceil((lock.expiresAt - Date.now()) / 1000));
+    const retryAfterSeconds = Math.max(1, Math.ceil((expiresAt - Date.now()) / 1000));
     res.setHeader("Retry-After", String(retryAfterSeconds));
     res.status(423).json({
       error: `Account locked due to too many failed OTP attempts. Try again after ${new Date(
-        lock.expiresAt
+        expiresAt
       ).toISOString()}.`,
-      lockedUntil: new Date(lock.expiresAt).toISOString(),
+      lockedUntil: new Date(expiresAt).toISOString(),
       retryAfterSeconds,
     });
     return false;

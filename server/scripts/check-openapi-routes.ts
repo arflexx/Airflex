@@ -138,25 +138,28 @@ function collectRegisteredOperations(): Set<Operation> {
     }
   });
 
-  // Liveness routes are registered directly on the Express app, outside
-  // routes/index.ts, but are part of the same public OpenAPI contract.
-  const appSource = parseSource(path.join(serverRoot, "src/index.ts"));
-  visit(appSource, (node) => {
-    if (
-      !ts.isCallExpression(node) ||
-      !ts.isPropertyAccessExpression(node.expression) ||
-      node.expression.expression.getText(appSource) !== "app" ||
-      !httpMethods.has(node.expression.name.text.toLowerCase())
-    ) return;
+  // Liveness routes are registered directly on the Express app (in index.ts,
+  // and `/health` in routes/index.ts) rather than on a router, but are part of
+  // the same public OpenAPI contract.
+  for (const appFile of ["src/index.ts", "src/routes/index.ts"]) {
+    const appSource = parseSource(path.join(serverRoot, appFile));
+    visit(appSource, (node) => {
+      if (
+        !ts.isCallExpression(node) ||
+        !ts.isPropertyAccessExpression(node.expression) ||
+        node.expression.expression.getText(appSource) !== "app" ||
+        !httpMethods.has(node.expression.name.text.toLowerCase())
+      ) return;
 
-    const line = appSource.getLineAndCharacterOfPosition(node.getStart(appSource)).line + 1;
-    for (const route of stringPaths(node.arguments[0], appSource, line)) {
-      // The wildcard OPTIONS handler terminates CORS preflights and is not an
-      // API operation that belongs in the OpenAPI contract.
-      if (node.expression.name.text.toLowerCase() === "options" && route === "*") continue;
-      operations.add(`${node.expression.name.text.toUpperCase()} ${normalizePath(route)}`);
-    }
-  });
+      const line = appSource.getLineAndCharacterOfPosition(node.getStart(appSource)).line + 1;
+      for (const route of stringPaths(node.arguments[0], appSource, line)) {
+        // The wildcard OPTIONS handler terminates CORS preflights and is not an
+        // API operation that belongs in the OpenAPI contract.
+        if (node.expression.name.text.toLowerCase() === "options" && route === "*") continue;
+        operations.add(`${node.expression.name.text.toUpperCase()} ${normalizePath(route)}`);
+      }
+    });
+  }
 
   return operations;
 }

@@ -90,7 +90,11 @@ test.describe("Account deletion confirmation (Issue #343)", () => {
     await expect(confirmBtn).toBeEnabled({ timeout: 7000 });
     await confirmBtn.click();
 
-    await expect(page.getByRole("alert")).toContainText(/account deletion scheduled/i);
+    // Next.js renders its own empty role="alert" route announcer, so match the
+    // success alert by its text.
+    await expect(
+      page.getByRole("alert").filter({ hasText: /account deletion scheduled/i })
+    ).toBeVisible();
 
     await page.waitForURL((url) => url.pathname === "/", { timeout: 10_000 });
     await expect(page).toHaveURL(/\/$/);
@@ -105,7 +109,8 @@ test.describe("Account deletion confirmation (Issue #343)", () => {
 
     await expect(page.getByRole("heading", { name: /confirm account deletion/i })).toBeVisible();
 
-    await page.getByRole("button", { name: "Cancel" }).click();
+    // exact: the trade filter's "Cancelled" button also matches "Cancel".
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
     await expect(page.getByRole("heading", { name: /confirm account deletion/i })).toBeHidden();
     await expect(page).toHaveURL(/\/profile$/);

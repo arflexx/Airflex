@@ -313,6 +313,9 @@ describe("authenticate — jti revocation (issue #826)", () => {
 
   it("skips jti lookup when token has no jti and falls through to version check", async () => {
     // Only the token_version query should be called — no jti in token.
+    // Reset first: mockQuery is shared by every describe block in this file,
+    // so its call count (and any unconsumed Once values) carry over.
+    mockQuery.mockReset();
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
 
     const token = makeToken(); // no jwtid option — no jti claim

@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useTranslations } from "next-intl";
+import { useLocale } from "next-intl";
 import { Spinner } from "../../components/ui/Spinner";
 import { getSavedLocale } from "../../hooks/useLocaleStorage";
-import type { AppLocale } from "../../i18n/routing";
+import { routing, type AppLocale } from "../../i18n/routing";
 import en from "../../locales/en/common.json";
 import ha from "../../locales/ha/common.json";
 import ig from "../../locales/ig/common.json";
@@ -74,7 +74,8 @@ function resolveRetryTarget(): string {
 
 export default function OfflinePage() {
   const router = useRouter();
-  const t = useTranslations("Offline");
+  // Locale from the URL prefix / NEXT_LOCALE cookie, when there was a request.
+  const requestLocale = useLocale() as AppLocale;
   const [reconnecting, setReconnecting] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [retryHref, setRetryHref] = useState("/");
@@ -83,7 +84,13 @@ export default function OfflinePage() {
   useEffect(() => {
     setMounted(true);
     setRetryHref(getRetryHref());
-    setMessages(MESSAGES[getSavedLocale()]);
+    // A locale-prefixed URL (e.g. /yo/offline) wins; otherwise use the locale
+    // saved on this device, which is all the service-worker fallback has.
+    const locale =
+      requestLocale !== routing.defaultLocale && requestLocale in MESSAGES
+        ? requestLocale
+        : getSavedLocale();
+    setMessages(MESSAGES[locale]);
 
     // If already online when the page mounts (e.g. browser cached it), go home.
     if (typeof window !== "undefined" && window.navigator.onLine) {
@@ -101,7 +108,7 @@ export default function OfflinePage() {
     return () => {
       window.removeEventListener("online", handleOnline);
     };
-  }, [router]);
+  }, [router, requestLocale]);
 
   /** Attempts to reload the route the user was on before landing here. */
   function handleRetry() {
@@ -144,12 +151,13 @@ export default function OfflinePage() {
                 {messages.body}
               </p>
             </div>
-            <a
-              href={retryHref}
+            <button
+              type="button"
+              onClick={handleRetry}
               className="inline-flex items-center justify-center rounded-xl bg-violet-600 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-violet-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-800"
             >
               {messages.retry}
-            </a>
+            </button>
           </>
         )}
       </div>

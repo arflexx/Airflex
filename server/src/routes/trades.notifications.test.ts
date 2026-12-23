@@ -61,7 +61,7 @@ const SIGNED_XDR = "A".repeat(120);
 const buyerToken = jwt.sign(
   { sub: BUYER_ID, stellarPublicKey: "GBXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX" },
   process.env["JWT_SECRET"]!,
-  { expiresIn: "1h" }
+  { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
 );
 
 const activeTrade = {

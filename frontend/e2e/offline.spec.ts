@@ -68,14 +68,16 @@ test.describe("Offline page", () => {
     await page.locator('[data-hydrated="true"]').waitFor();
 
     // Confirm the spinner is NOT present while still offline.
-    await expect(page.getByRole("status")).not.toBeVisible();
+    // The app-wide toast region is also role="status", so match the spinner
+    // by its accessible name.
+    await expect(page.getByRole("status", { name: "Reconnecting…" })).not.toBeVisible();
 
     // Restore network — spinner should appear.
     await page.evaluate(() => {
       window.dispatchEvent(new Event("online"));
     });
 
-    const spinner = page.getByRole("status");
+    const spinner = page.getByRole("status", { name: "Reconnecting…" });
     await expect(spinner).toBeVisible({ timeout: 5_000 });
     await expect(spinner).toHaveAttribute("aria-label", "Reconnecting…");
   });
@@ -88,7 +90,8 @@ test.describe("Offline page", () => {
     // `page.goto` does not set a Referer header by default, so it is passed
     // explicitly to simulate the browser-driven navigation that would
     // normally populate `document.referrer`.
-    await page.goto("/sell");
+    // A public route: /sell needs a session, so it redirected to sign-up.
+    await page.goto("/auth/signup");
     const previousUrl = page.url();
     await page.goto("/offline", { referer: previousUrl });
     await page.locator('[data-hydrated="true"]').waitFor();
@@ -100,8 +103,8 @@ test.describe("Offline page", () => {
     await expect(retry).toBeVisible();
 
     await retry.click();
-    await page.waitForURL("/sell", { timeout: 10_000 });
-    expect(page.url()).toMatch(/\/sell$/);
+    await page.waitForURL("/auth/signup", { timeout: 10_000 });
+    expect(page.url()).toMatch(/\/auth\/signup$/);
   });
 
   test("Retry button falls back to / when there is no same-origin referrer", async ({
@@ -129,7 +132,7 @@ test.describe("Offline page", () => {
       page.getByRole("heading", { name: "O kò sí lórí ayélujára" })
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Tún gbìyànjú" })
+      page.getByRole("button", { name: "Gbìyànjú lẹ́ẹ̀kan si" })
     ).toBeVisible();
   });
 });

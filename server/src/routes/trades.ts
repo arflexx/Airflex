@@ -717,6 +717,8 @@ router.post(
       });
       return;
     }
+    // Record the status the dispute moved the trade to on its stage span (issue #482).
+    setTradeAttributes({ status: updated[0]?.status });
 
     // Status changed — invalidate the marketplace listing cache (issue #76).
     await invalidateTradesListCache();
@@ -818,7 +820,12 @@ router.post(
   })
 );
 
+// ---------------------------------------------------------------------------
+// POST /api/v1/trades/:id/rate  (authenticated — buyer only)
+// ---------------------------------------------------------------------------
 
+router.post(
+  "/:id/rate",
   authenticate,
   validate(createRatingSchema),
   asyncHandler(async (req, res) => {

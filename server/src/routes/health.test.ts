@@ -13,7 +13,12 @@ describe("GET /health (issue #626)", () => {
   let querySpy: jest.SpyInstance;
   let cachePingSpy: jest.SpyInstance;
 
+  const originalRedisUrl = process.env["REDIS_URL"];
+
   beforeEach(() => {
+    // Redis is only probed when REDIS_URL is configured (issue #633); the
+    // ping itself is stubbed, so no connection is attempted.
+    process.env["REDIS_URL"] = "redis://localhost:6379";
     querySpy = jest.spyOn(poolModule, "query").mockImplementation(async () => {
       return { rows: [{ "?column?": 1 }] } as any;
     });
@@ -21,6 +26,8 @@ describe("GET /health (issue #626)", () => {
   });
 
   afterEach(() => {
+    if (originalRedisUrl === undefined) delete process.env["REDIS_URL"];
+    else process.env["REDIS_URL"] = originalRedisUrl;
     querySpy.mockRestore();
     cachePingSpy.mockRestore();
   });
@@ -73,5 +80,15 @@ describe("GET /health (issue #626)", () => {
     expect(res.body.status).toBe("error");
     expect(res.body.db).toBe("ok");
     expect(res.body.redis).toBe("error");
+  });
+
+  it("reports redis as disabled and stays healthy when REDIS_URL is unset", async () => {
+    delete process.env["REDIS_URL"];
+
+    const res = await request(app).get("/health");
+
+    expect(res.status).toBe(200);
+    expect(res.body.redis).toBe("disabled");
+    expect(cachePingSpy).not.toHaveBeenCalled();
   });
 });

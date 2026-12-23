@@ -60,7 +60,10 @@ export const kycSubmissionSchema = z.object({
     .refine(
       (name) => name.split(/\s+/).filter(Boolean).length >= 2,
       "Full legal name must contain at least two words."
-    ),
+    )
+    // Store one space between names so "Ada   Okonkwo" and "Ada Okonkwo"
+    // are the same legal name.
+    .transform((name) => name.replace(/\s+/g, " ")),
 
   dateOfBirth: z
     .string({

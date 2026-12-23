@@ -17,6 +17,7 @@ process.env["PLATFORM_TREASURY_USER_ID"] = "00000000-0000-0000-0000-000000000000
 process.env["NODE_ENV"] = "test";
 
 import app from "../index";
+import * as pool from "../db/pool";
 
 describe("requestId middleware", () => {
   it("sets X-Request-Id response header", async () => {
@@ -42,6 +43,9 @@ describe("requestId middleware", () => {
   });
 
   it("provides requestId in res.locals for route handlers", async () => {
+    // No database in unit tests: stub the /health SELECT 1 probe so the
+    // route answers 200 instead of 503.
+    jest.spyOn(pool, "query").mockResolvedValue({ rows: [] } as never);
     // Create a test route that returns the requestId
     const testApp = request(app);
     
@@ -50,5 +54,6 @@ describe("requestId middleware", () => {
     // this test confirms the middleware sets it correctly
     const res = await testApp.get("/health");
     expect(res.status).toBe(200);
+    jest.restoreAllMocks();
   });
 });

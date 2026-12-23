@@ -43,9 +43,9 @@ const tradeCalls = (fn: jest.Mock) =>
   fn.mock.calls.filter(([url]) => String(url).includes("/api/v1/trades"));
 
 async function fillAndSubmit(amount = "500") {
-  await waitFor(() => expect(screen.getByLabelText(/Amount/i)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByLabelText(/^Amount/i)).toBeInTheDocument());
   fireEvent.change(screen.getByLabelText(/Asset type/i), { target: { value: "MTN_AIRTIME" } });
-  fireEvent.change(screen.getByLabelText(/Amount/i), { target: { value: amount } });
+  fireEvent.change(screen.getByLabelText(/^Amount/i), { target: { value: amount } });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: /Create listing|Save listing offline/i }));
   });
