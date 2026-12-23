@@ -130,3 +130,57 @@ describe("CurrencyInput available-amount caption (#447)", () => {
     expect(screen.queryByTestId("currency-input-available")).not.toBeInTheDocument();
   });
 });
+
+describe("CurrencyInput thousands-separator masking (#788)", () => {
+  it("displays 1,000,000 when the user types 1000000 and passes the raw number to onChange", () => {
+    const handleChange = jest.fn();
+    render(<CurrencyInput value={0} onChange={handleChange} id="test-input" />);
+
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "1000000" } });
+
+    expect(handleChange).toHaveBeenCalledWith(1000000);
+    expect(input.value).toBe("1,000,000");
+  });
+
+  it("keeps the raw numeric string free of commas across repeated keystrokes", () => {
+    const handleChange = jest.fn();
+    const { rerender } = render(
+      <CurrencyInput value={0} onChange={handleChange} id="test-input" />
+    );
+
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "1,000" } });
+    expect(handleChange).toHaveBeenLastCalledWith(1000);
+
+    rerender(<CurrencyInput value={1000} onChange={handleChange} id="test-input" />);
+    fireEvent.change(input, { target: { value: "1,000,000" } });
+    expect(handleChange).toHaveBeenLastCalledWith(1000000);
+    expect(input.value).toBe("1,000,000");
+  });
+
+  it("formats decimals with thousands separators when decimalPlaces is set", () => {
+    const handleChange = jest.fn();
+    render(
+      <CurrencyInput
+        value={0}
+        onChange={handleChange}
+        decimalPlaces={2}
+        id="test-input"
+      />
+    );
+
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "1234567.89" } });
+
+    expect(handleChange).toHaveBeenCalledWith(1234567.89);
+    expect(input.value).toBe("1,234,567.89");
+  });
+
+  it("renders a large controlled value with thousands separators", () => {
+    render(<CurrencyInput value={1000000} onChange={jest.fn()} id="test-input" />);
+
+    const input = screen.getByRole("spinbutton") as HTMLInputElement;
+    expect(input.value).toBe("1,000,000");
+  });
+});

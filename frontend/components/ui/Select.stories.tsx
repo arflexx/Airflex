@@ -78,4 +78,10 @@ export const Required: Story = {
     required: true,
     helperText: "This field is required.",
   },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const select = canvas.getByLabelText(/Destination Bank/);
+    await expect(select).toHaveAttribute("aria-required", "true");
+    await expect(canvas.getByText("*")).toBeInTheDocument();
+  },
 };
