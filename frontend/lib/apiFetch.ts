@@ -1,80 +1,43 @@
-/**
- * apiFetch.ts — Centralized API fetch wrapper and error type for frontend.
- */
-
-import { clearToken, getToken } from "../app/lib/auth";
-
-export class ApiError extends Error {
-  status: number;
+type Entry = {
   data: unknown;
+  etag: string | null;
+  freshUntil: number;
+  resource: string;
+};
 
-  constructor(message: string, status: number, data?: unknown) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.data = data;
-  }
+export const responseCache = new Map<string, Entry>();
+const inflight = new Map<string, Promise<unknown>>();
+let generation = 0;
+
+export const getGeneration = () => generation;
+
+export function resourceOf(url: string): string {
+  const parts = new URL(url, "http://localhost").pathname.split("/").filter(Boolean);
+  const i = parts.findIndex((p) => p !== "api" && !/^v\d+$/.test(p));
+  return "/" + parts.slice(0, i + 1).join("/");
 }
 
-export async function apiFetch<T>(
-  endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
-  const url = endpoint.startsWith("http") ? endpoint : `${baseUrl}${endpoint}`;
-
-  const token = getToken();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers as Record<string, string> | undefined),
-  };
-
-  if (token && !headers["Authorization"]) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(url, {
-    ...options,
-    headers,
+export function dedupe<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const existing = inflight.get(key);
+  if (existing) return existing as Promise<T>;
+  const promise = fn().finally(() => {
+    if (inflight.get(key) === promise) inflight.delete(key);
   });
+  inflight.set(key, promise);
+  return promise;
+}
 
-  if (!response.ok) {
-    let errorData: unknown;
-    let errorMessage = `HTTP ${response.status} ${response.statusText}`;
+export function invalidateResource(url: string): void {
+  generation++;
+  inflight.clear();
+  const resource = resourceOf(url);
+  responseCache.forEach((entry, key) => {
+    if (entry.resource === resource) responseCache.delete(key);
+  });
+}
 
-    try {
-      errorData = await response.json();
-      if (
-        errorData &&
-        typeof errorData === "object" &&
-        "error" in errorData &&
-        typeof (errorData as { error: unknown }).error === "string"
-      ) {
-        errorMessage = (errorData as { error: string }).error;
-      } else if (
-        errorData &&
-        typeof errorData === "object" &&
-        "message" in errorData &&
-        typeof (errorData as { message: unknown }).message === "string"
-      ) {
-        errorMessage = (errorData as { message: string }).message;
-      }
-    } catch {
-      // response was not JSON
-    }
-
-    if (response.status === 401 && typeof window !== "undefined") {
-      clearToken();
-      window.dispatchEvent(new CustomEvent("airflex:session-expired"));
-
-      const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      if (!window.location.pathname.startsWith("/auth/signup")) {
-        window.location.assign(`/auth/signup?returnTo=${encodeURIComponent(returnTo)}`);
-      }
-    }
-
-    throw new ApiError(errorMessage, response.status, errorData);
-  }
-
-  return response.json() as Promise<T>;
+export function clearApiCache(): void {
+  generation++;
+  inflight.clear();
+  responseCache.clear();
 }
