@@ -73,6 +73,14 @@ export const Disputed: Story = {
   },
 };
 
+export const DisputedCustomLabel: Story = {
+  name: "Disputed (custom label)",
+  args: {
+    variant: "Disputed",
+    children: "Dispute Filed",
+  },
+};
+
 export const AllStatuses: Story = {
   render: () => (
     <div className="flex flex-wrap items-center gap-3">

@@ -92,10 +92,10 @@ describe("SellPage localisation (issue #453)", () => {
 
   it("interpolates the asset, naira amount and duration into the listing preview", async () => {
     render(page("en"));
-    await screen.findByLabelText(/Amount/i);
+    await screen.findByLabelText(/^Amount/i);
 
     fireEvent.change(screen.getByLabelText(/Asset type/i), { target: { value: "GLO_DATA" } });
-    fireEvent.change(screen.getByLabelText(/Amount/i), { target: { value: "5000" } });
+    fireEvent.change(screen.getByLabelText(/^Amount/i), { target: { value: "5000" } });
     fireEvent.click(screen.getByLabelText("2 days"));
 
     const preview = screen.getByText("Listing preview").parentElement!;
@@ -105,10 +105,10 @@ describe("SellPage localisation (issue #453)", () => {
 
   it("interpolates the per-listing maximum into the amount error", async () => {
     render(page("en"));
-    await screen.findByLabelText(/Amount/i);
+    await screen.findByLabelText(/^Amount/i);
 
     fireEvent.change(screen.getByLabelText(/Asset type/i), { target: { value: "MTN_AIRTIME" } });
-    fireEvent.change(screen.getByLabelText(/Amount/i), { target: { value: "2000000" } });
+    fireEvent.change(screen.getByLabelText(/^Amount/i), { target: { value: "2000000" } });
     fireEvent.click(screen.getByRole("button", { name: "Create listing" }));
 
     expect(await screen.findByText("Amount cannot exceed ₦1,000,000 per listing.")).toBeInTheDocument();
@@ -116,9 +116,9 @@ describe("SellPage localisation (issue #453)", () => {
 
   it("switches language in place, keeping the form and its state", async () => {
     const { rerender, container } = render(page("en"));
-    await screen.findByLabelText(/Amount/i);
+    await screen.findByLabelText(/^Amount/i);
 
-    fireEvent.change(screen.getByLabelText(/Amount/i), { target: { value: "750" } });
+    fireEvent.change(screen.getByLabelText(/^Amount/i), { target: { value: "750" } });
     fireEvent.click(screen.getByRole("button", { name: "Create listing" }));
     expect(await screen.findByText("Please select an asset type.")).toBeInTheDocument();
 

@@ -21,12 +21,20 @@ COPY frontend/package.json ./frontend/
 RUN pnpm --filter airflex-frontend... install --frozen-lockfile
 
 COPY frontend/ ./frontend/
+# The frontend type-imports the shared trade contract from the server
+# (`import type { TradeOffer } from "../../server/src/types/trade"`), so
+# `next build` type-checks against it. Types only: nothing ships at runtime.
+COPY server/src/types/trade.ts ./server/src/types/trade.ts
 
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter airflex-frontend build
 
 # ── Stage 2: Production ─────────────────────────────────────────────────────
 FROM node:20-alpine AS production
+
+# Pick up Alpine security fixes released after the base image was built
+# (busybox, openssl, musl, zlib were flagged by the Trivy image scan).
+RUN apk upgrade --no-cache
 
 RUN addgroup -S airflex && adduser -S airflex -G airflex
 
@@ -38,7 +46,15 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/ ./packages/
 COPY frontend/package.json ./frontend/
 
-RUN pnpm --filter airflex-frontend... install --prod --frozen-lockfile
+# Drop the package managers baked into node:20-alpine (npm, corepack and the
+# pnpm it downloaded) once dependencies are installed: nothing runs them at
+# runtime, and their bundled dependencies (tar, cross-spawn, minimatch, ...)
+# carried most of the HIGH/CRITICAL findings in the Trivy image scan.
+RUN pnpm --filter airflex-frontend... install --prod --frozen-lockfile \
+ && rm -rf /root/.cache/node/corepack /root/.local/share/pnpm \
+      /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/pnpm /usr/local/bin/pnpx /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 
 COPY --from=builder /app/frontend/.next ./frontend/.next
 COPY --from=builder /app/frontend/public ./frontend/public

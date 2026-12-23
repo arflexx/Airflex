@@ -230,7 +230,8 @@ class InMemoryDb {
       return result(user ? [{ id: user.id }] : []);
     }
 
-    if (stmt.startsWith("INSERT INTO transactions (user_id, trade_id, amount, direction, type, external_reference)")) {
+    // WalletService.record also writes the currency column (migration 022).
+    if (stmt.startsWith("INSERT INTO transactions (user_id, trade_id, amount, direction, type, external_reference")) {
       t.transactions.push({
         user_id: p[0] as string,
         trade_id: p[1] as string | null,
@@ -495,13 +496,14 @@ describe("Paystack webhooks (integration)", () => {
       expect(mockDb.tables.webhook_events).toHaveLength(0);
     });
 
-    it("returns 400 when the signature header is missing", async () => {
+    it("returns 401 when the signature header is missing", async () => {
       const res = await request(app)
         .post("/api/v1/webhooks/paystack")
         .set("Content-Type", "application/json")
         .send(JSON.stringify(chargeSuccess("ref_nosig")));
 
-      expect(res.status).toBe(400);
+      // An unsigned webhook is unauthenticated, so the route answers 401 (79c41f2).
+      expect(res.status).toBe(401);
       expect(res.body).toEqual({ error: "Missing x-paystack-signature header" });
       expect(enqueue).not.toHaveBeenCalled();
     });
@@ -521,15 +523,15 @@ describe("Paystack webhooks (integration)", () => {
     });
 
     describe("signatureMatches", () => {
-      it("is true only for identical strings", () => {
-        const sig = sign("payload");
-        expect(signatureMatches(sig, sig)).toBe(true);
-        expect(signatureMatches(sig, sign("other"))).toBe(false);
+      it("is true only for the HMAC of the same body and secret", () => {
+        expect(signatureMatches("payload", sign("payload"), SECRET)).toBe(true);
+        expect(signatureMatches("payload", sign("other"), SECRET)).toBe(false);
+        expect(signatureMatches("payload", sign("payload", "other-secret"), SECRET)).toBe(false);
       });
 
       it("returns false (instead of throwing) on a length mismatch", () => {
-        expect(() => signatureMatches(sign("payload"), "short")).not.toThrow();
-        expect(signatureMatches(sign("payload"), "short")).toBe(false);
+        expect(() => signatureMatches("payload", "short", SECRET)).not.toThrow();
+        expect(signatureMatches("payload", "short", SECRET)).toBe(false);
       });
     });
   });

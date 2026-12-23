@@ -79,10 +79,13 @@ describe("requestId correlation", () => {
     expect(entries().every((e) => e["requestId"] === "gateway-abc123")).toBe(true);
   });
 
-  it.each(["short", "has spaces in it", "x".repeat(200), "bad\nnewline-id"])(
+  // A raw newline cannot be sent in an HTTP header, so the log-injection case
+  // uses an escaped "\\n" sequence; stripping the newline instead produced a
+  // safe ID ("badnewline-id") that the middleware rightly kept.
+  it.each(["short", "has spaces in it", "x".repeat(200), "bad\\nnewline-id"])(
     "replaces an unsafe inbound X-Request-Id (%p)",
     async (incoming) => {
-      const res = await request(buildApp()).get("/work").set("X-Request-Id", incoming.replace("\n", ""));
+      const res = await request(buildApp()).get("/work").set("X-Request-Id", incoming);
 
       expect(res.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
     }

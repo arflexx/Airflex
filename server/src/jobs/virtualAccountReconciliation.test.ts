@@ -35,13 +35,21 @@ const mockEnqueue = (QueueService.enqueue as jest.Mock);
 describe("virtual account reconciliation", () => {
   const originalInterval = process.env["VIRTUAL_ACCOUNT_RECONCILIATION_INTERVAL_MS"];
 
+  // Each run is deduplicated per interval in an in-process cache keyed on
+  // Date.now(), so a second run in the same interval returns `skipped` without
+  // querying anything. Move every test into its own interval.
+  let fakeNow = 1_700_000_000_000;
+
   beforeEach(() => {
     jest.clearAllMocks();
+    fakeNow += 3_600_000;
+    jest.spyOn(Date, "now").mockReturnValue(fakeNow);
     delete process.env["VIRTUAL_ACCOUNT_RECONCILIATION_TOLERANCE_NAIRA"];
     process.env["VIRTUAL_ACCOUNT_RECONCILIATION_INTERVAL_MS"] = "1800000";
   });
 
   afterAll(() => {
+    jest.restoreAllMocks();
     if (originalInterval === undefined) {
       delete process.env["VIRTUAL_ACCOUNT_RECONCILIATION_INTERVAL_MS"];
     } else {

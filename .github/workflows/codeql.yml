@@ -164,17 +164,35 @@ jobs:
           cargo audit \
             --deny warnings \
             --deny unsound \
-            --ignore RUSTSEC-0000-0000
-        # Note: replace RUSTSEC-0000-0000 with any advisory IDs you need to
-        # suppress after review.  Document suppressions in .codeql/codeql-config.yml
-        # with the advisory ID, justification, and reviewer.
+            --ignore RUSTSEC-2026-0387 \
+            --ignore RUSTSEC-2026-0620 \
+            --ignore RUSTSEC-2026-0543 \
+            --ignore RUSTSEC-2024-0388 \
+            --ignore RUSTSEC-2024-0436
+        # Suppressions — every one comes from soroban-env-host 22.x, which
+        # soroban-sdk 22 links only for native builds (unit tests/testutils).
+        # None of these crates is compiled into the deployed wasm32 contracts,
+        # and none can be upgraded without moving to a new soroban-sdk major.
+        # Remove each line once soroban-sdk is upgraded past it.
+        #   RUSTSEC-2026-0387  crypto-bigint 0.5.5 timing variability (via
+        #                      k256/p256 ECDSA in the host); fix needs 0.7.6.
+        #   RUSTSEC-2026-0620  curve25519-dalek 4.1.3 AVX-512 backend bug (via
+        #                      ed25519-dalek in the host); fix needs 5.1.0.
+        #   RUSTSEC-2026-0543  chrono unmaintained, no fixed release (via
+        #                      serde_with in soroban-ledger-snapshot).
+        #   RUSTSEC-2024-0388  derivative unmaintained (ark-* proc-macro).
+        #   RUSTSEC-2024-0436  paste unmaintained (ark-* proc-macro).
 
       # Clippy in deny-warnings mode catches correctness, performance, and
       # security-relevant lints.  Runs against the wasm32-unknown-unknown
       # target to match how the contracts are actually compiled.
       #
+      # `--lib` only: the test targets need soroban-sdk testutils, which do not
+      # build for wasm32 (Cargo.toml: test code is exempt from these lints).
+      #
       # Key lints that surface security issues:
-      #   - clippy::integer_arithmetic (overflow in financial calculations)
+      #   - clippy::arithmetic_side_effects (overflow in financial calculations;
+      #     formerly clippy::integer_arithmetic)
       #   - clippy::unwrap_used        (panics in contract execution)
       #   - clippy::expect_used        (panics in contract execution)
       #   - clippy::as_conversions     (silent truncating casts)
@@ -182,10 +200,10 @@ jobs:
         run: |
           cargo clippy \
             --target wasm32-unknown-unknown \
-            --all-targets \
+            --lib \
             -- \
             -D warnings \
-            -W clippy::integer_arithmetic \
+            -W clippy::arithmetic_side_effects \
             -W clippy::unwrap_used \
             -W clippy::expect_used \
             -W clippy::as_conversions

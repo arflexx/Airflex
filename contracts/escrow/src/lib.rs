@@ -57,6 +57,10 @@ pub enum DataKey {
     /// Ledger timestamp at which a fill was funded, keyed by
     /// `(trade_id, fill_id)` (issue #865).
     FundedAt(u64, u64),
+    /// Trade ids a buyer has deposited into (issue #860), oldest first,
+    /// capped at [`MAX_ESCROWS_PER_BUYER`] by dropping the oldest. Lets
+    /// `get_escrow_by_buyer` answer without scanning every trade.
+    BuyerTrades(Address),
 }
 
 /// Most trade ids kept, and returned, per buyer by `get_escrow_by_buyer`.
@@ -300,17 +304,6 @@ fn get_admin(env: &Env) -> Result<Address, ContractError> {
 
 const PAUSE_COOLDOWN_SECONDS: u64 = 300;
 
-/// Rejects a deposit from a buyer who already holds an *active* sub-escrow on
-/// this trade (issue #294).
-///
-/// Without this check a single buyer could call `deposit_to_escrow` repeatedly
-/// with small amounts — each one individually within the remaining capacity —
-/// and take over a listing that is meant to be shared by many buyers.
-///
-/// The rule is per `(trade, buyer)` and counts only *active* fills: a fill that
-/// has already been released or refunded no longer holds a place, so a buyer
-/// whose delivery completed (or whose funds were returned) can still buy into
-/// a listing that is only partially filled.
 /// Adds `trade_id` to `buyer`'s index (issue #860) unless it is already
 /// there, dropping the oldest id once the index holds
 /// [`MAX_ESCROWS_PER_BUYER`].
@@ -334,6 +327,17 @@ fn record_buyer_trade(env: &Env, buyer: &Address, trade_id: u64) {
         .extend_ttl(&key, 17_280, 17_280 * 30);
 }
 
+/// Rejects a deposit from a buyer who already holds an *active* sub-escrow on
+/// this trade (issue #294).
+///
+/// Without this check a single buyer could call `deposit_to_escrow` repeatedly
+/// with small amounts — each one individually within the remaining capacity —
+/// and take over a listing that is meant to be shared by many buyers.
+///
+/// The rule is per `(trade, buyer)` and counts only *active* fills: a fill that
+/// has already been released or refunded no longer holds a place, so a buyer
+/// whose delivery completed (or whose funds were returned) can still buy into
+/// a listing that is only partially filled.
 fn require_no_active_fill(env: &Env, trade_id: u64, buyer: &Address) -> Result<(), ContractError> {
     let fill_count: u64 = env
         .storage()
@@ -535,7 +539,8 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::TradeCounter)
             .unwrap_or(0u64)
-            + 1;
+            .checked_add(1)
+            .unwrap_or_else(|| panic!("TradeCounter overflow"));
         env.storage().instance().set(&DataKey::TradeCounter, &id);
 
         let trade = TradeOffer {
@@ -760,7 +765,8 @@ impl EscrowContract {
             .instance()
             .get(&DataKey::TradeFillCounter(trade_id))
             .unwrap_or(0u64)
-            + 1;
+            .checked_add(1)
+            .unwrap_or_else(|| panic!("TradeFillCounter overflow"));
         env.storage()
             .instance()
             .set(&DataKey::TradeFillCounter(trade_id), &fill_id);
@@ -1478,6 +1484,23 @@ impl EscrowContract {
             .extend_ttl(&DataKey::Trade(trade_id), 17_280, 17_280 * 30);
 
         Ok(trade)
+    }
+
+    /// Trade ids `buyer` has deposited into (issue #860), oldest first. Holds
+    /// at most [`MAX_ESCROWS_PER_BUYER`] ids: the most recent ones. A trade
+    /// appears once however many times the buyer filled it. Empty if the
+    /// buyer has never deposited.
+    pub fn get_escrow_by_buyer(env: Env, buyer: Address) -> Vec<u64> {
+        let key = DataKey::BuyerTrades(buyer);
+        match env.storage().persistent().get::<_, Vec<u64>>(&key) {
+            Some(ids) => {
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&key, 17_280, 17_280 * 30);
+                ids
+            }
+            None => Vec::new(&env),
+        }
     }
 
     /// Read-only: token balance currently held in escrow for `escrow_id`
@@ -2794,8 +2817,7 @@ mod test {
     #[cfg(debug_assertions)]
     #[should_panic(expected = "filled_amount exceeds total_amount")]
     fn test_check_invariants_triggers_on_seed_overfill() {
-        let seed: &[u8] =
-            include_bytes!("../../fuzz/corpus/escrow_arithmetic/seed_overfill");
+        let seed: &[u8] = include_bytes!("../../fuzz/corpus/escrow_arithmetic/seed_overfill");
         let mut total_bytes = [0u8; 16];
         total_bytes.copy_from_slice(&seed[..16]);
         let total = i128::from_le_bytes(total_bytes);

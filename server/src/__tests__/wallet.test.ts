@@ -191,3 +191,74 @@ describe("Wallet routes", () => {
     expect(res.body.error).toBe("Amount below minimum.");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue #822 — Stellar address validation on wallet deposit
+// ---------------------------------------------------------------------------
+
+describe("POST /wallet/deposit — Stellar address validation (#822)", () => {
+  // These tests use the app-level integration setup with mocked stellar
+  // service, so they can run without a real DB if unavailable.
+
+  it("POST /wallet/deposit rejects an invalid Stellar address (400)", async () => {
+    if (!dbAvailable) return;
+
+    const res = await request(app)
+      .post("/api/v1/wallet/deposit")
+      .set("Authorization", `Bearer ${userWithWalletToken}`)
+      .set("x-idempotency-key", "key-invalid-stellar-addr-001")
+      .send({ amount: 500, stellarAddress: "not-a-stellar-address" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe("Invalid Stellar address");
+  });
+
+  it("POST /wallet/deposit rejects an empty string Stellar address (400)", async () => {
+    if (!dbAvailable) return;
+
+    const res = await request(app)
+      .post("/api/v1/wallet/deposit")
+      .set("Authorization", `Bearer ${userWithWalletToken}`)
+      .set("x-idempotency-key", "key-empty-stellar-addr-002")
+      .send({ amount: 500, stellarAddress: "" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe("Invalid Stellar address");
+  });
+
+  it("POST /wallet/deposit accepts a valid Stellar public key", async () => {
+    if (!dbAvailable) return;
+
+    // A valid Ed25519 Stellar public key (testnet).
+    const validStellarAddress = "GAAHI4RKHKEOYWZ4UNKZIKD7HXB6EJQB5DBKXP7YICEWGXVFUTIYYWI";
+
+    const res = await request(app)
+      .post("/api/v1/wallet/deposit")
+      .set("Authorization", `Bearer ${userWithWalletToken}`)
+      .set("x-idempotency-key", "key-valid-stellar-addr-003")
+      .send({ amount: 500, stellarAddress: validStellarAddress });
+
+    // The deposit itself may fail due to test-db constraints, but it must NOT
+    // return 400 with "Invalid Stellar address" — the validation check passes.
+    expect(res.status).not.toBe(400);
+    if (res.status === 400) {
+      expect(res.body.message).not.toBe("Invalid Stellar address");
+    }
+  });
+
+  it("POST /wallet/deposit succeeds normally when stellarAddress is omitted", async () => {
+    if (!dbAvailable) return;
+
+    const res = await request(app)
+      .post("/api/v1/wallet/deposit")
+      .set("Authorization", `Bearer ${userWithWalletToken}`)
+      .set("x-idempotency-key", "key-no-stellar-addr-004")
+      .send({ amount: 100 });
+
+    // Should not be rejected due to Stellar address validation (200 or other non-stellar-400).
+    if (res.status === 400) {
+      expect(res.body.message).not.toBe("Invalid Stellar address");
+    }
+  });
+});
+

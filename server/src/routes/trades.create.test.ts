@@ -75,7 +75,7 @@ function makeJwt(userId: string): string {
       stellarPublicKey: "GBXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     },
     process.env["JWT_SECRET"]!,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
 }
 
@@ -240,5 +240,53 @@ describe("POST /api/v1/trades — explicit stroop handling (issue #292)", () => 
     expect(res2.status).toBe(201);
     expect(res2.body).toEqual(res1.body);
     expect(mockCreateListing).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("POST /api/v1/trades — contract address validation", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("accepts a trade when no contractAddress is provided (uses default escrow)", async () => {
+    wireCreate();
+    const res = await request(app)
+      .post("/api/v1/trades")
+      .set("Authorization", `Bearer ${sellerToken}`)
+      .send({ assetType: "MTN_AIRTIME", amount: 500_000_000, expiresInHours: 24 });
+    expect(res.status).toBe(201);
+  });
+
+  it("accepts a trade when contractAddress matches the known escrow contract", async () => {
+    wireCreate();
+    const res = await request(app)
+      .post("/api/v1/trades")
+      .set("Authorization", `Bearer ${sellerToken}`)
+      .send({
+        assetType: "MTN_AIRTIME",
+        amount: 500_000_000,
+        expiresInHours: 24,
+        contractAddress: process.env["ESCROW_CONTRACT_ADDRESS"],
+      });
+    expect(res.status).toBe(201);
+  });
+
+  it("returns 400 when contractAddress is unknown", async () => {
+    // authenticate + KYC queries still run before contract validation
+    mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
+    mockQuery.mockResolvedValueOnce({ rows: [{ kyc_status: "verified" }] });
+
+    const res = await request(app)
+      .post("/api/v1/trades")
+      .set("Authorization", `Bearer ${sellerToken}`)
+      .send({
+        assetType: "MTN_AIRTIME",
+        amount: 500_000_000,
+        expiresInHours: 24,
+        contractAddress: "CXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+      });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/unknown contract/i);
+    expect(mockCreateListing).not.toHaveBeenCalled();
   });
 });

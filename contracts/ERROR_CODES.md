@@ -469,6 +469,22 @@ escrow contract, and off-chain decoders share one code table.
 
 ---
 
+### `22` — `AlreadyFilled` (`ALREADY_FILLED`)
+
+| Field | Value |
+|---|---|
+| **Numeric value** | `22` |
+| **Contract** | Marketplace only |
+| **Relevant function** | `cancel_listing` |
+
+**Description:** The listing has already been purchased or settled, so it can no longer be cancelled (issue #873).
+
+**Trigger conditions:** `cancel_listing` is called on a listing whose status is `Sold` or `Released`. A listing that is already `Cancelled` returns `WrongStatus` (`4`) instead.
+
+**Client-side handling:** Do not retry. Refresh the listing and show it as sold; the trade continues through its normal settlement or dispute flow.
+
+---
+
 ## Escrow Contract — Canonical Error Code Table
 
 The escrow contract (`contracts/escrow/src/lib.rs`) uses stable integer discriminants.

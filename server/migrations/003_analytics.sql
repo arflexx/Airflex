@@ -9,7 +9,7 @@ CREATE INDEX IF NOT EXISTS idx_trade_offers_created_at
     ON trade_offers (created_at);
 
 CREATE INDEX IF NOT EXISTS idx_trade_offers_status_created_at
-    ON trade_offers (status, created_at);
+    ON trade_offers (status, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_trade_offers_asset_type
     ON trade_offers (asset_type);

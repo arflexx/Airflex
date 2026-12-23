@@ -27,6 +27,7 @@ import { NotificationService } from "../services/notifications";
 import { asyncHandler } from "../utils/asyncHandler";
 import { TradeErrorCode, type TradeOffer } from "../types/trade";
 import { rateLimitTrade } from "../middleware/rateLimitTrade";
+import { isKnownContract, ESCROW_CONTRACT_ID } from "../config/contracts";
 import {
   createTradeSchema,
   buyTradeSchema,
@@ -272,7 +273,7 @@ router.post(
   rateLimitTrade,
   validate(createTradeSchema),
   tracedStage("create", async (req, res) => {
-    const { assetType, amount, expiresInHours } = req.body as CreateTradeInput;
+    const { assetType, amount, expiresInHours, contractAddress } = req.body as CreateTradeInput;
     const { sub: sellerId, stellarPublicKey } = (req as unknown as AuthenticatedRequest).user;
 
     const rawIdempotencyKey = req.header("idempotency-key");
@@ -311,6 +312,16 @@ router.post(
           "KYC verification is required before creating a trade listing. " +
           "Submit your KYC documents via POST /api/kyc/submit.",
         code: TradeErrorCode.KYC_REQUIRED,
+      });
+      return;
+    }
+
+    // Validate contract address if provided, otherwise use the known escrow contract.
+    const targetContract = contractAddress ?? ESCROW_CONTRACT_ID;
+    if (!isKnownContract(targetContract)) {
+      res.status(400).json({
+        error: "Unknown contract address. Only known deployed contract addresses are accepted.",
+        code: TradeErrorCode.INVALID_QUERY,
       });
       return;
     }
@@ -653,7 +664,7 @@ router.post(
   asyncHandler(tracedStage("dispute", async (req, res) => {
     const { id } = req.params;
     const { sub: userId } = (req as unknown as AuthenticatedRequest).user;
-    const { reason } = req.body as DisputeInput;
+    const { reason, details } = req.body as DisputeInput;
 
     // Fetch the trade offer
     const { rows: tradeRows } = await pool.query<TradeOffer>(
@@ -706,6 +717,8 @@ router.post(
       });
       return;
     }
+    // Record the status the dispute moved the trade to on its stage span (issue #482).
+    setTradeAttributes({ status: updated[0]?.status });
 
     // Status changed — invalidate the marketplace listing cache (issue #76).
     await invalidateTradesListCache();
@@ -715,11 +728,13 @@ router.post(
       tradeId: id,
       initiatorId: userId,
       counterpartyId: userId === trade.seller_id ? trade.buyer_id : trade.seller_id,
-      reason: reason.trim(),
+      reason: reason,
+      details: details?.trim(),
     });
     void NotificationService.sendToAdmins("DISPUTE_FILED", {
       tradeId: id,
-      reason: reason.trim(),
+      reason: reason,
+      ...(details ? { details: details.trim() } : {}),
     });
 
     res.status(200).json({
@@ -805,7 +820,12 @@ router.post(
   })
 );
 
+// ---------------------------------------------------------------------------
+// POST /api/v1/trades/:id/rate  (authenticated — buyer only)
+// ---------------------------------------------------------------------------
 
+router.post(
+  "/:id/rate",
   authenticate,
   validate(createRatingSchema),
   asyncHandler(async (req, res) => {

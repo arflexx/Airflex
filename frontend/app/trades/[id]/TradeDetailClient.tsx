@@ -14,7 +14,7 @@ import {
 } from "../../lib/signing";
 import { clearSessionKey } from "../../lib/stellarSession";
 import { Button } from "../../../components/ui/Button";
-import { Badge } from "../../../components/ui/Badge";
+import { Badge, type BadgeStatusVariant } from "../../../components/ui/Badge";
 import { Spinner } from "../../../components/ui/Spinner";
 import { Card } from "../../../components/ui/Card";
 import { Toast } from "../../../components/ui/Toast";
@@ -35,6 +35,19 @@ function formatAssetType(raw: string): string {
     .split("_")
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
     .join(" ");
+}
+
+/** Maps a trade status to its Badge variant. */
+function toBadgeVariant(status: TradeOffer["status"]): BadgeStatusVariant {
+  switch (status) {
+    case "Active":
+      return "Open";
+    case "Locked":
+    case "Completed":
+    case "Cancelled":
+    case "Disputed":
+      return status;
+  }
 }
 
 function AssetBadge({ assetType }: { assetType: string }) {
@@ -306,23 +319,14 @@ export default function TradeDetailClient({ trade }: Props) {
   async function handleBuy() {
     if (!canBuy) return;
 
-    // Optimistic UI (Issue #609): the status flips to "Locked" — this
-    // domain's equivalent of "accepted" — the instant the user clicks, rather
-    // than waiting for the full prepare → sign → submit round-trip. `status`
-    // (not `trade.status`) is what the rest of the component renders from, so
-    // this is purely local state; `previousStatus` lets any failure below
-    // restore exactly what was on screen before the click.
+    // Optimistic UI (Issues #609 / #612): `setBuying(true)` alone flips the
+    // badge to "Locked" through `displayStatus`, and the `finally` below
+    // flips it back if the purchase fails. The confirmed `status` only
+    // changes once the server accepts the buy, so the Buy button stays
+    // mounted (disabled, with a spinner) while the request is in flight.
     const previousStatus = status;
     setBuyError(null);
     setBuying(true);
-    setStatus("Locked");
-
-    /** Rolls the optimistic status back and surfaces the failure as a toast. */
-    function rollback(message: string) {
-      setStatus(previousStatus);
-      setBuyError(message);
-      setToast({ type: "error", message });
-    }
 
     const token = getToken();
     if (!token) {
@@ -455,7 +459,7 @@ export default function TradeDetailClient({ trade }: Props) {
         {/* Coloured header strip */}
         <div className="flex items-center justify-between gap-3 bg-violet-50 px-5 py-4 border-b border-violet-100 dark:bg-violet-900/20 dark:border-violet-800">
           <AssetBadge assetType={trade.asset_type} />
-          <Badge variant={displayStatus === "Active" ? "Open" : (displayStatus as any)} />
+          <Badge variant={toBadgeVariant(displayStatus)} />
         </div>
 
         {/* Detail rows */}

@@ -19,6 +19,8 @@ jest.mock("../services/stellar", () => ({
 }));
 
 jest.mock("../services/fraudDetection", () => ({
+  // Keep the pure helpers (calculateRiskScore, used by GET /users/:phone).
+  ...jest.requireActual("../services/fraudDetection"),
   FraudDetectionService: {
     getFlaggedAccounts: jest.fn(),
     listFraudFlags: jest.fn(),
@@ -26,19 +28,44 @@ jest.mock("../services/fraudDetection", () => ({
   },
 }));
 
+jest.mock("../services/sseEmitter", () => ({
+  SseEmitter: { emit: jest.fn() },
+}));
+
 import adminRouter from "./admin";
+import pool from "../db";
 import { FraudDetectionService } from "../services/fraudDetection";
+import { SseEmitter } from "../services/sseEmitter";
 
 const app = express();
 app.use(express.json());
 app.use("/api/v1/admin", adminRouter);
+
+// Admin routes are gated by requirePermission (a8716a0), which reads the
+// caller's admin_permissions instead of their role. Tests for an admin who may
+// use every route answer that lookup with the full permission set.
+const ALL_ADMIN_PERMISSIONS = [
+  "queues.view",
+  "trades.view",
+  "trades.resolve",
+  "users.view",
+  "users.kyc_approve",
+  "fraud_flags.view",
+  "fraud_flags.review",
+  "webhooks.view",
+  "webhooks.replay",
+  "audit_logs.view",
+];
+function adminPermissionsRow(permissions: string[] = ALL_ADMIN_PERMISSIONS) {
+  return { rows: [{ admin_permissions: permissions }] };
+}
 
 describe("GET /api/v1/admin/users/:phone", () => {
   const adminId = "99999999-9999-9999-9999-999999999999";
   const adminToken = jwt.sign(
     { sub: adminId, role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
 
   beforeEach(() => {
@@ -48,8 +75,8 @@ describe("GET /api/v1/admin/users/:phone", () => {
   it("normalises phone parameter and returns maskedPhone and phoneHash instead of raw phone", async () => {
     // 1st query: authenticate token_version check
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-    // 2nd query: authorize role check
-    mockQuery.mockResolvedValueOnce({ rows: [{ role: "admin" }] });
+    // 2nd query: requirePermission admin_permissions check (a8716a0)
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
     // 3rd query: SELECT user WHERE phone = $1
     mockQuery.mockResolvedValueOnce({
       rows: [
@@ -65,6 +92,8 @@ describe("GET /api/v1/admin/users/:phone", () => {
     });
     // 4th query: SELECT trade_offers
     mockQuery.mockResolvedValueOnce({ rows: [] });
+    // 5th query: fraud flag count for the risk score
+    mockQuery.mockResolvedValueOnce({ rows: [{ flag_count: 0 }] });
 
     // Request with unnormalized local phone number
     const res = await request(app)
@@ -92,15 +121,15 @@ describe("fraud flag review endpoints (issue #491)", () => {
   const adminToken = jwt.sign(
     { sub: adminId, role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
   const listFraudFlags = FraudDetectionService.listFraudFlags as jest.Mock;
   const reviewFraudFlag = FraudDetectionService.reviewFraudFlag as jest.Mock;
 
-  /** authenticate (token_version) + authorize (role) lookups. */
+  /** authenticate (token_version) + requirePermission (admin_permissions) lookups. */
   function mockAdminAuth(): void {
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-    mockQuery.mockResolvedValueOnce({ rows: [{ role: "admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
   }
 
   beforeEach(() => {
@@ -169,9 +198,11 @@ describe("fraud flag review endpoints (issue #491)", () => {
 
     it("forbids non-admin users", async () => {
       mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-      mockQuery.mockResolvedValueOnce({ rows: [{ role: "user" }] });
+      mockQuery.mockResolvedValueOnce(adminPermissionsRow([]));
       const userToken = jwt.sign({ sub: "user-1", role: "user", tokenVersion: 1 }, JWT_SECRET, {
         expiresIn: "1h",
+        issuer: "airflex-server",
+        audience: "airflex-client",
       });
 
       const res = await request(app)
@@ -268,6 +299,8 @@ describe("Admin audit logs (issue #539)", () => {
   const actorId = "99999999-9999-9999-9999-999999999999";
   const token = jwt.sign({ sub: actorId, role: "super_admin", tokenVersion: 1 }, JWT_SECRET, {
     expiresIn: "1h",
+    issuer: "airflex-server",
+    audience: "airflex-client",
   });
 
   beforeEach(() => {
@@ -277,6 +310,7 @@ describe("Admin audit logs (issue #539)", () => {
   it("lets a super_admin query audit entries with filters", async () => {
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
     mockQuery.mockResolvedValueOnce({ rows: [{ role: "super_admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
     const entry = {
       id: "e1",
       action: "trade.dispute_resolved",
@@ -315,6 +349,7 @@ describe("Admin audit logs (issue #539)", () => {
   it("rejects an unknown action filter with 400", async () => {
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
     mockQuery.mockResolvedValueOnce({ rows: [{ role: "super_admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
 
     const res = await request(app)
       .get("/api/v1/admin/audit-logs?action=user.deleted_everything")
@@ -337,7 +372,7 @@ describe("Admin audit logs (issue #539)", () => {
 
   it("still lets a super_admin use admin-only routes", async () => {
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-    mockQuery.mockResolvedValueOnce({ rows: [{ role: "super_admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
 
     const res = await request(app)
       .get("/api/v1/admin/queues")
@@ -352,7 +387,7 @@ describe("GET /api/v1/admin/users cursor-based pagination (issue #616)", () => {
   const adminToken = jwt.sign(
     { sub: adminId, role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
 
   function makeUsers(startIndex: number, count: number) {
@@ -371,7 +406,7 @@ describe("GET /api/v1/admin/users cursor-based pagination (issue #616)", () => {
   function wireDb(pageRows: ReturnType<typeof makeUsers>) {
     mockQuery.mockImplementation(async (sql: string) => {
       if (/token_version/i.test(sql)) return { rows: [{ token_version: 1 }] };
-      if (/SELECT role FROM users/i.test(sql)) return { rows: [{ role: "admin" }] };
+      if (/SELECT admin_permissions FROM users/i.test(sql)) return adminPermissionsRow();
       if (/FROM page_users pu/i.test(sql)) return { rows: pageRows };
       throw new Error(`unexpected query: ${sql.replace(/\s+/g, " ").slice(0, 80)}`);
     });
@@ -440,14 +475,14 @@ describe("GET /api/v1/admin/users cursor pagination input validation (issue #625
   const adminToken = jwt.sign(
     { sub: "99999999-9999-9999-9999-999999999999", role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
 
   it.each(["0", "101", "not-a-number"])("rejects invalid limit %s before querying", async (limit) => {
     mockQuery.mockReset();
-    // authenticate (token version) and requireAdmin (role) lookups.
+    // authenticate (token version) and requirePermission (admin_permissions) lookups.
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-    mockQuery.mockResolvedValueOnce({ rows: [{ role: "admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
     const res = await request(app)
       .get(`/api/v1/admin/users?limit=${limit}`)
       .set("Authorization", `Bearer ${adminToken}`);
@@ -459,9 +494,9 @@ describe("GET /api/v1/admin/users cursor pagination input validation (issue #625
 
   it("rejects a blank cursor before querying", async () => {
     mockQuery.mockReset();
-    // authenticate (token version) and requireAdmin (role) lookups.
+    // authenticate (token version) and requirePermission (admin_permissions) lookups.
     mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
-    mockQuery.mockResolvedValueOnce({ rows: [{ role: "admin" }] });
+    mockQuery.mockResolvedValueOnce(adminPermissionsRow());
     const res = await request(app)
       .get("/api/v1/admin/users?cursor=%20")
       .set("Authorization", `Bearer ${adminToken}`);
@@ -477,16 +512,21 @@ describe("Granular permission-based access control (issue #674)", () => {
   const adminWithPermission = jwt.sign(
     { sub: adminId, role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
   const adminWithoutPermission = jwt.sign(
     { sub: "88888888-8888-8888-8888-888888888888", role: "admin", tokenVersion: 1 },
     JWT_SECRET,
-    { expiresIn: "1h" }
+    { expiresIn: "1h", issuer: "airflex-server", audience: "airflex-client" }
   );
 
   beforeEach(() => {
     mockQuery.mockReset();
+    // Queries past the permission check (the route handlers' own reads)
+    // answer with no rows.
+    mockQuery.mockResolvedValue({ rows: [] });
+    // Dispute resolution runs in a transaction on a pooled client.
+    (pool.connect as jest.Mock).mockResolvedValue({ query: mockQuery, release: jest.fn() });
   });
 
   describe("requirePermission middleware", () => {
@@ -621,6 +661,139 @@ describe("Granular permission-based access control (issue #674)", () => {
       expect(res.status).toBe(403);
       expect(res.body).toEqual({ error: "Permission denied" });
     });
+  });
+});
+
+describe("PATCH /api/v1/admin/kyc/:id (KYC review endpoint)", () => {
+  const adminId = "99999999-9999-9999-9999-999999999999";
+  const userId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const adminToken = jwt.sign(
+    { sub: adminId, role: "admin", tokenVersion: 1 },
+    JWT_SECRET,
+    { expiresIn: "1h" }
+  );
+  const mockSseEmit = SseEmitter.emit as jest.Mock;
+
+  function mockAdminAuth(): void {
+    mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
+    mockQuery.mockResolvedValueOnce({ rows: [{ admin_permissions: ["users.kyc_approve"] }] });
+  }
+
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockSseEmit.mockReset();
+  });
+
+  it("approved status sets kyc_status to verified and emits kyc_updated SSE", async () => {
+    mockAdminAuth();
+    // SELECT kyc_status (before)
+    mockQuery.mockResolvedValueOnce({ rows: [{ kyc_status: "pending" }] });
+    // UPDATE users RETURNING
+    mockQuery.mockResolvedValueOnce({
+      rows: [{ id: userId, kyc_status: "verified", updated_at: "2026-01-01T00:00:00.000Z" }],
+    });
+
+    const res = await request(app)
+      .patch(`/api/v1/admin/kyc/${userId}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "approved", note: "Documents look good" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      data: { id: userId, kycStatus: "verified", updatedAt: "2026-01-01T00:00:00.000Z" },
+    });
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining("kyc_status = $1"),
+      ["verified", userId]
+    );
+
+    expect(mockSseEmit).toHaveBeenCalledWith([userId], {
+      type: "kyc_updated",
+      userId,
+      kycStatus: "verified",
+      note: "Documents look good",
+    });
+  });
+
+  it("rejected status sets kyc_status to unverified", async () => {
+    mockAdminAuth();
+    mockQuery.mockResolvedValueOnce({ rows: [{ kyc_status: "pending" }] });
+    mockQuery.mockResolvedValueOnce({
+      rows: [{ id: userId, kyc_status: "unverified", updated_at: "2026-01-01T00:00:00.000Z" }],
+    });
+
+    const res = await request(app)
+      .patch(`/api/v1/admin/kyc/${userId}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "rejected" });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.kycStatus).toBe("unverified");
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining("kyc_status = $1"),
+      ["unverified", userId]
+    );
+
+    expect(mockSseEmit).toHaveBeenCalledWith([userId], {
+      type: "kyc_updated",
+      userId,
+      kycStatus: "unverified",
+      note: null,
+    });
+  });
+
+  it("returns 404 for an unknown user", async () => {
+    mockAdminAuth();
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+
+    const res = await request(app)
+      .patch(`/api/v1/admin/kyc/${userId}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "approved" });
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "User not found" });
+    expect(mockSseEmit).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for an invalid UUID", async () => {
+    mockAdminAuth();
+
+    const res = await request(app)
+      .patch("/api/v1/admin/kyc/not-a-uuid")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "approved" });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "Invalid user id" });
+    expect(mockSseEmit).not.toHaveBeenCalled();
+  });
+
+  it("returns 401 without an auth token", async () => {
+    const res = await request(app)
+      .patch(`/api/v1/admin/kyc/${userId}`)
+      .send({ status: "approved" });
+
+    expect(res.status).toBe(401);
+    expect(mockSseEmit).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for a non-admin user", async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
+    mockQuery.mockResolvedValueOnce({ rows: [{ admin_permissions: [] }] });
+    const userToken = jwt.sign({ sub: "user-1", role: "user", tokenVersion: 1 }, JWT_SECRET, {
+      expiresIn: "1h",
+    });
+
+    const res = await request(app)
+      .patch(`/api/v1/admin/kyc/${userId}`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({ status: "approved" });
+
+    expect(res.status).toBe(403);
+    expect(mockSseEmit).not.toHaveBeenCalled();
   });
 });
 

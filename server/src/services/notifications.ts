@@ -61,6 +61,8 @@ export interface TradeDisputeOpenedInput {
   /** The other party to the trade, if any. */
   counterpartyId: string | null;
   reason: string;
+  /** Optional free-text elaboration on the reason (max 500 chars). */
+  details?: string;
   /** Recipient locale (e.g. "en-NG"); unsupported locales fall back to English. */
   locale?: string | null;
 }

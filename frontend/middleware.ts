@@ -140,6 +140,17 @@ export function middleware(request: NextRequest) {
     } catch {
       // Ignore URL parse error
     }
+  } else if (response.headers.get("x-middleware-next")) {
+    // next-intl 4 passes an already-prefixed path (e.g. /yo/wallet) straight
+    // through without a rewrite. There is no app/[locale] segment, so without
+    // this rewrite to the unprefixed route every non-English URL was a 404.
+    const unprefixedPath = stripLocalePrefix(request.nextUrl.pathname);
+    if (unprefixedPath !== request.nextUrl.pathname) {
+      const rewriteUrl = request.nextUrl.clone();
+      rewriteUrl.pathname = unprefixedPath;
+      response.headers.delete("x-middleware-next");
+      response.headers.set("x-middleware-rewrite", rewriteUrl.toString());
+    }
   }
 
   return secureHeaders(response);

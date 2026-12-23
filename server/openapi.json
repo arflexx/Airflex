@@ -394,10 +394,23 @@
         "properties": {
           "reason": {
             "type": "string",
-            "minLength": 1,
+            "enum": [
+              "ITEM_NOT_RECEIVED",
+              "ITEM_NOT_AS_DESCRIBED",
+              "PAYMENT_NOT_RECEIVED",
+              "WRONG_AMOUNT_SENT",
+              "DUPLICATE_TRANSACTION",
+              "FRAUDULENT_ACTIVITY",
+              "OTHER"
+            ],
+            "description": "Structured reason for the dispute. Must be one of the enum values.",
+            "example": "ITEM_NOT_RECEIVED"
+          },
+          "details": {
+            "type": "string",
             "maxLength": 500,
-            "description": "Why the trade is being disputed.",
-            "example": "Seller did not deliver the airtime after payment was locked."
+            "description": "Optional free-text elaboration on the reason (max 500 characters).",
+            "example": "Seller marked delivery complete but the airtime was never credited to my number."
           }
         }
       },
@@ -592,7 +605,10 @@
                 "example": "K7QM2XWTHN4PZR8C"
               },
               "display_handle": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "nullable": true,
                 "description": "User-chosen display handle (issue #829). Null when the user has not set one.",
                 "example": "@airflex_trader"
@@ -603,7 +619,12 @@
       },
       "ReferralStatsResponse": {
         "type": "object",
-        "required": ["referralCode", "totalReferrals", "verifiedReferrals", "totalRewardsCredited"],
+        "required": [
+          "referralCode",
+          "totalReferrals",
+          "verifiedReferrals",
+          "totalRewardsCredited"
+        ],
         "properties": {
           "referralCode": {
             "type": "string",
@@ -2003,16 +2024,25 @@
     },
     "/api/v1/trades/{id}/cancel": {
       "post": {
-        "tags": ["Trades"],
+        "tags": [
+          "Trades"
+        ],
         "summary": "Seller cancels a trade (issue #820)",
         "description": "Cancels an Active or Locked trade. Only the seller may call this. If the trade is Locked, the buyer receives a `trade_seller_cancelled` notification and an on-chain refund is enqueued.",
-        "security": [{ "bearerAuth": [] }],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": { "type": "string", "format": "uuid" }
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "responses": {
@@ -2023,26 +2053,43 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "message": { "type": "string", "example": "Trade cancelled." },
-                    "data": { "$ref": "#/components/schemas/TradeOffer" }
+                    "message": {
+                      "type": "string",
+                      "example": "Trade cancelled."
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TradeOffer"
+                    }
                   }
                 }
               }
             }
           },
-          "400": { "$ref": "#/components/responses/UnprocessableEntity" },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "$ref": "#/components/responses/NotFound" },
+          "400": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
           "409": {
             "description": "Trade status changed concurrently.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
               }
             }
           },
-          "500": { "$ref": "#/components/responses/InternalError" }
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
         }
       }
     },
@@ -2153,7 +2200,8 @@
                 "$ref": "#/components/schemas/DisputeBody"
               },
               "example": {
-                "reason": "Seller did not deliver the airtime after payment was locked."
+                "reason": "ITEM_NOT_RECEIVED",
+                "details": "Seller marked delivery complete but the airtime was never credited to my number."
               }
             }
           }
@@ -3536,6 +3584,82 @@
         }
       }
     },
+    "/api/v1/referrals": {
+      "get": {
+        "tags": [
+          "Referrals"
+        ],
+        "summary": "Get own referral stats",
+        "description": "Returns the authenticated user's referral code, total referral counts, and total rewards credited (issue #818).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Referral statistics.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferralStatsResponse"
+                },
+                "example": {
+                  "referralCode": "AIR77REF",
+                  "totalReferrals": 10,
+                  "verifiedReferrals": 7,
+                  "totalRewardsCredited": 350
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/referrals/stats": {
+      "get": {
+        "tags": [
+          "Referrals"
+        ],
+        "summary": "Get own referral stats (alias)",
+        "description": "Alias for GET /api/v1/referrals. Kept for backwards compatibility (issue #818).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Referral statistics.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferralStatsResponse"
+                },
+                "example": {
+                  "referralCode": "AIR77REF",
+                  "totalReferrals": 10,
+                  "verifiedReferrals": 7,
+                  "totalRewardsCredited": 350
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/admin/analytics/assets": {
       "get": {
         "summary": "GET /api/admin/analytics/assets",
@@ -3930,6 +4054,17 @@
         }
       }
     },
+    "/api/v1/admin/users/{id}/kyc": {
+      "patch": {
+        "summary": "PATCH /api/v1/admin/users/{id}/kyc",
+        "description": "Registered Express route. Add route-specific request and response schemas when expanding this API documentation.",
+        "responses": {
+          "default": {
+            "description": "The response status and shape are defined by the route handler."
+          }
+        }
+      }
+    },
     "/api/v1/admin/webhooks": {
       "get": {
         "summary": "GET /api/v1/admin/webhooks",
@@ -3965,7 +4100,140 @@
     },
     "/api/v1/rates": {
       "get": {
-        "summary": "GET /api/v1/rates",
+        "tags": ["Rates"],
+        "summary": "Get NGN → USDC exchange rate",
+        "description": "Returns the current NGN-to-USDC conversion rate served from the Redis cache (`rates:NGN:USDC`). The pre-warm cron job keeps this cache hot so the response is almost always a cache hit.\n\nResponse headers describe freshness:\n- `X-Cache: HIT` — served from a fresh Redis entry.\n- `X-Cache: MISS` — cache was empty; rate was fetched live from the upstream provider and stored.\n- `X-Cache: STALE` — upstream provider is unreachable; the last-known rate is returned with `max-age=0` and a `Warning: 110` header.\n\nWhen the rate is completely unavailable (no cached entry and upstream down) the endpoint returns `503`.",
+        "operationId": "getRates",
+        "responses": {
+          "200": {
+            "description": "Exchange rate returned successfully.",
+            "headers": {
+              "X-Cache": {
+                "description": "Cache status of the returned rate.",
+                "schema": {
+                  "type": "string",
+                  "enum": ["HIT", "MISS", "STALE"]
+                },
+                "example": "HIT"
+              },
+              "Cache-Control": {
+                "description": "HTTP caching directives. Fresh responses carry `max-age` equal to the remaining TTL. Stale responses carry `max-age=0, stale-while-revalidate, stale-if-error`.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "public, max-age=55, stale-while-revalidate=60"
+              },
+              "Last-Modified": {
+                "description": "UTC timestamp of when the rate was last fetched from the upstream provider.",
+                "schema": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "example": "Sun, 20 Dec 2026 10:00:00 GMT"
+              },
+              "Warning": {
+                "description": "Present only when `X-Cache: STALE`. Value is `110 - \"Response is Stale\"`.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "110 - \"Response is Stale\""
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["rate", "base", "target", "data"],
+                  "properties": {
+                    "rate": {
+                      "type": "number",
+                      "format": "float",
+                      "description": "Number of USDC per 1 NGN.",
+                      "example": 0.00063
+                    },
+                    "base": {
+                      "type": "string",
+                      "description": "Base currency of the pair.",
+                      "example": "NGN"
+                    },
+                    "target": {
+                      "type": "string",
+                      "description": "Quote currency of the pair.",
+                      "example": "USDC"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["rate", "base", "target"],
+                      "description": "Convenience mirror of the top-level fields for SDK compatibility.",
+                      "properties": {
+                        "rate": {
+                          "type": "number",
+                          "format": "float",
+                          "example": 0.00063
+                        },
+                        "base": {
+                          "type": "string",
+                          "example": "NGN"
+                        },
+                        "target": {
+                          "type": "string",
+                          "example": "USDC"
+                        }
+                      }
+                    }
+                  }
+                },
+                "examples": {
+                  "cacheHit": {
+                    "summary": "Fresh cache hit",
+                    "value": {
+                      "rate": 0.00063,
+                      "base": "NGN",
+                      "target": "USDC",
+                      "data": {
+                        "rate": 0.00063,
+                        "base": "NGN",
+                        "target": "USDC"
+                      }
+                    }
+                  },
+                  "stale": {
+                    "summary": "Stale rate (upstream unreachable)",
+                    "value": {
+                      "rate": 0.00061,
+                      "base": "NGN",
+                      "target": "USDC",
+                      "data": {
+                        "rate": 0.00061,
+                        "base": "NGN",
+                        "target": "USDC"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Exchange rate temporarily unavailable — upstream provider is unreachable and no cached entry exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "Exchange rate temporarily unavailable",
+                  "code": "RATE_UNAVAILABLE"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/profile/phone/confirm": {
+      "post": {
+        "summary": "POST /api/v1/profile/phone/confirm",
         "description": "Registered Express route. Add route-specific request and response schemas when expanding this API documentation.",
         "responses": {
           "default": {
@@ -3974,66 +4242,14 @@
         }
       }
     },
-    "/api/v1/referrals": {
-      "get": {
-        "summary": "GET /api/v1/referrals",
+    "/api/v1/profile/phone/request": {
+      "post": {
+        "summary": "POST /api/v1/profile/phone/request",
         "description": "Registered Express route. Add route-specific request and response schemas when expanding this API documentation.",
         "responses": {
           "default": {
             "description": "The response status and shape are defined by the route handler."
           }
-        }
-      }
-    },
-    "/api/v1/referrals": {
-      "get": {
-        "tags": ["Referrals"],
-        "summary": "Get own referral stats",
-        "description": "Returns the authenticated user's referral code, total referral counts, and total rewards credited (issue #818).",
-        "security": [{ "bearerAuth": [] }],
-        "responses": {
-          "200": {
-            "description": "Referral statistics.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/ReferralStatsResponse" },
-                "example": {
-                  "referralCode": "AIR77REF",
-                  "totalReferrals": 10,
-                  "verifiedReferrals": 7,
-                  "totalRewardsCredited": 350
-                }
-              }
-            }
-          },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "500": { "$ref": "#/components/responses/InternalError" }
-        }
-      }
-    },
-    "/api/v1/referrals/stats": {
-      "get": {
-        "tags": ["Referrals"],
-        "summary": "Get own referral stats (alias)",
-        "description": "Alias for GET /api/v1/referrals. Kept for backwards compatibility (issue #818).",
-        "security": [{ "bearerAuth": [] }],
-        "responses": {
-          "200": {
-            "description": "Referral statistics.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/ReferralStatsResponse" },
-                "example": {
-                  "referralCode": "AIR77REF",
-                  "totalReferrals": 10,
-                  "verifiedReferrals": 7,
-                  "totalRewardsCredited": 350
-                }
-              }
-            }
-          },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "500": { "$ref": "#/components/responses/InternalError" }
         }
       }
     },
@@ -4073,6 +4289,17 @@
     "/api/v1/wallet/unlock": {
       "post": {
         "summary": "POST /api/v1/wallet/unlock",
+        "description": "Registered Express route. Add route-specific request and response schemas when expanding this API documentation.",
+        "responses": {
+          "default": {
+            "description": "The response status and shape are defined by the route handler."
+          }
+        }
+      }
+    },
+    "/api/v1/wallet/deposit": {
+      "post": {
+        "summary": "POST /api/v1/wallet/deposit",
         "description": "Registered Express route. Add route-specific request and response schemas when expanding this API documentation.",
         "responses": {
           "default": {
@@ -4125,6 +4352,28 @@
         }
       }
     },
+    "/api/admin/users/{id}/kyc": {
+      "patch": {
+        "summary": "PATCH /api/admin/users/{id}/kyc",
+        "description": "Registered Express route. Add route-specific request and response schemas when expanding this API documentation.",
+        "responses": {
+          "default": {
+            "description": "The response status and shape are defined by the route handler."
+          }
+        }
+      }
+    },
+    "/api/trades/{id}/cancel": {
+      "post": {
+        "summary": "POST /api/trades/{id}/cancel",
+        "description": "Registered Express route. Add route-specific request and response schemas when expanding this API documentation.",
+        "responses": {
+          "default": {
+            "description": "The response status and shape are defined by the route handler."
+          }
+        }
+      }
+    },
     "/api/admin/trades/{id}/resolve": {
       "post": {
         "summary": "POST /api/admin/trades/{id}/resolve",
@@ -4143,36 +4392,6 @@
         "responses": {
           "default": {
             "description": "The response status and shape are defined by the route handler."
-          }
-        }
-      }
-    },
-    "/events": {
-      "get": {
-        "tags": [
-          "Events"
-        ],
-        "summary": "Subscribe to trade events (SSE)",
-        "description": "Persistent Server-Sent Events stream for the authenticated user. Emits `connected`, `trade_completed`, `trade_disputed`, and `admin_alert` events. The connection stays open indefinitely; browsers reconnect automatically via `EventSource`.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "text/event-stream connection opened.",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "type": "string"
-                },
-                "example": "event: connected\ndata: {\"userId\":\"8b7c6d5e-4f3a-4b2c-9d1e-0f1e2d3c4b5a\"}\n\n"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
           }
         }
       }
@@ -4210,6 +4429,10 @@
     {
       "name": "Admin",
       "description": "Platform administration and monitoring"
+    },
+    {
+      "name": "Rates",
+      "description": "NGN to USDC exchange rate, served from Redis cache"
     }
   ]
 }

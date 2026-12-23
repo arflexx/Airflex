@@ -97,6 +97,21 @@ describe("flushQueue", () => {
     expect(loadQueue()).toEqual([]);
   });
 
+  it("replays an order's minimum trade amount when it has one (issue #894)", async () => {
+    enqueueOrder({ ...order, minAmount: 1_000_000_000 });
+    const fetchMock = jest.fn().mockResolvedValue(jsonResponse(201, { data: { id: "trade-1" } }));
+
+    await flushQueue(opts(fetchMock));
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      assetType: "MTN_AIRTIME",
+      amount: 5_000_000_000,
+      minAmount: 1_000_000_000,
+      expiresInHours: 24,
+    });
+  });
+
   it("does not send an order twice when flushes overlap", async () => {
     enqueueOrder(order);
     let release!: (r: Response) => void;

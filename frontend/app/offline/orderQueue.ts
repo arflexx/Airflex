@@ -29,6 +29,8 @@ export interface QueuedSellOrder {
   amount: number;
   /** The naira amount the seller typed, kept for display. */
   amountNaira: number;
+  /** Optional minimum trade amount, in the same unit as `amount` (stroops). */
+  minAmount?: number;
   expiresInHours: number;
   createdAt: number;
   status: QueuedOrderStatus;
@@ -44,7 +46,7 @@ export interface QueuedSellOrder {
 
 export type NewQueuedOrder = Pick<
   QueuedSellOrder,
-  "assetType" | "amount" | "amountNaira" | "expiresInHours"
+  "assetType" | "amount" | "amountNaira" | "minAmount" | "expiresInHours"
 > & { idempotencyKey?: string };
 
 export interface FlushOptions {
@@ -162,6 +164,7 @@ export function enqueueOrder(input: NewQueuedOrder, now: number = Date.now()): Q
     assetType: input.assetType,
     amount: input.amount,
     amountNaira: input.amountNaira,
+    ...(input.minAmount !== undefined && { minAmount: input.minAmount }),
     expiresInHours: input.expiresInHours,
     createdAt: now,
     status: "pending",
@@ -244,6 +247,7 @@ async function doFlush(options: FlushOptions): Promise<FlushResult> {
         body: JSON.stringify({
           assetType: order.assetType,
           amount: order.amount,
+          ...(order.minAmount !== undefined && { minAmount: order.minAmount }),
           expiresInHours: order.expiresInHours,
         }),
       });

@@ -323,5 +323,44 @@ describe("Database Migrations CLI (migrate.ts)", () => {
       expect(up).not.toMatch(/CONCURRENTLY/);
       expect(down).toMatch(/DROP INDEX IF EXISTS idx_trade_offers_status_created_at;/);
     });
+
+    it("003 defines the same (status, created_at DESC) index as the explain script expects", () => {
+      const dir = path.resolve(__dirname, "migrations");
+      const analytics = fs.readFileSync(path.join(dir, "003_analytics.sql"), "utf-8");
+
+      expect(analytics).toMatch(
+        /CREATE INDEX IF NOT EXISTS idx_trade_offers_status_created_at\s+ON trade_offers \(status, created_at DESC\);/
+      );
+    });
+
+    it("runs every migration file on a fresh database without error", async () => {
+      jest.spyOn(logger, "info").mockImplementation(() => {});
+      const dir = path.resolve(__dirname, "migrations");
+      const files = fs
+        .readdirSync(dir)
+        .filter((file) => file.endsWith(".sql"))
+        .sort();
+
+      const applied: string[] = [];
+      const client = {
+        query: jest.fn().mockImplementation(async (text: string, params?: unknown[]) => {
+          if (text.includes("SELECT filename FROM schema_migrations")) {
+            return { rows: applied.map((filename) => ({ filename })) };
+          }
+          if (text.includes("INSERT INTO schema_migrations")) {
+            applied.push(String(params?.[0]));
+          }
+          return { rows: [] };
+        }),
+        release: jest.fn(),
+      };
+      const pool = { connect: jest.fn().mockResolvedValue(client) };
+
+      const result = await runMigrations({ pool: pool as any, migrationsDir: dir });
+
+      expect(result.applied).toEqual(files);
+      expect(result.skipped).toEqual([]);
+      expect(applied).toEqual(files);
+    });
   });
 });

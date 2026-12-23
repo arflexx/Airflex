@@ -87,6 +87,6 @@ pub fn fill_offer(quantity: i128, filled: i128, fill: i128) -> Option<FillOutcom
     let filled = filled.checked_add(fill)?;
     Some(FillOutcome {
         filled,
-        remaining: remaining - fill,
+        remaining: remaining.checked_sub(fill)?,
     })
 }

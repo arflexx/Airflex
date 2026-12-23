@@ -97,6 +97,7 @@ export interface FraudFlag {
   flagged_at: string;
   reviewed_by: string | null;
   reviewed_at: string | null;
+  resolved_at: string | null;
   review_note: string | null;
 }
 
@@ -412,10 +413,10 @@ export class FraudDetectionService {
   ): Promise<FraudFlag | null> {
     const { rows } = await pool.query<FraudFlag>(
       `UPDATE fraud_flags
-          SET status = $2, reviewed_by = $3, reviewed_at = NOW(), review_note = $4
+          SET status = $2, reviewed_by = $3, reviewed_at = NOW(), resolved_at = NOW(), review_note = $4
         WHERE id = $1 AND status = 'open'
         RETURNING id, user_id, reason_code, details, status, flagged_at,
-                  reviewed_by, reviewed_at, review_note`,
+                  reviewed_by, reviewed_at, resolved_at, review_note`,
       [flagId, status, reviewerId, note]
     );
     return rows[0] ?? null;
