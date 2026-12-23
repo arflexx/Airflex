@@ -14,6 +14,7 @@
 
 import { clearSessionKey } from "./stellarSession";
 import { clearTheme } from "../../lib/storage";
+import { clearApiCache } from "../../lib/apiCache";
 
 const TOKEN_KEY = "airflex:token";
 
@@ -136,6 +137,7 @@ export function clearToken(): void {
   localStorage.removeItem(USER_KEY);
   clearSessionCookie();
   clearTheme();
+  clearApiCache();
 }
 
 /** True when a token is present (does not validate expiry client-side). */
