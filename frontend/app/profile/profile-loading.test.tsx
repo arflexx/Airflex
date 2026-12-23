@@ -4,7 +4,7 @@ import "@testing-library/jest-dom";
 import ProfileLoading from "./loading";
 import {
   Bone,
-  ProfilePageSkeleton,
+  ProfileSkeleton,
   ProfileDetailsSkeleton,
   TradeHistorySkeleton,
   ProfileWalletSkeleton,
@@ -50,9 +50,9 @@ describe("Profile Loading Skeletons and Route Loading (Issue #467)", () => {
     });
   });
 
-  describe("ProfilePageSkeleton and ProfileLoading", () => {
+  describe("ProfileSkeleton and ProfileLoading", () => {
     it("renders full page skeleton with role=status and accessible label", () => {
-      render(<ProfilePageSkeleton />);
+      render(<ProfileSkeleton />);
       const statusEl = screen.getByRole("status", { name: "Loading profile page" });
       expect(statusEl).toBeInTheDocument();
 
@@ -62,9 +62,14 @@ describe("Profile Loading Skeletons and Route Loading (Issue #467)", () => {
       expect(screen.getByLabelText("Loading account settings")).toBeInTheDocument();
     });
 
-    it("renders ProfileLoading default export identically to ProfilePageSkeleton", () => {
-      render(<ProfileLoading />);
+    it("renders ProfileSkeleton instead of a spinner from loading.tsx", () => {
+      const { container } = render(<ProfileLoading />);
+
       expect(screen.getByRole("status", { name: "Loading profile page" })).toBeInTheDocument();
+      expect(screen.getByLabelText("Loading account details")).toBeInTheDocument();
+      expect(screen.getByLabelText("Loading trade history")).toBeInTheDocument();
+      expect(screen.getByLabelText("Loading account settings")).toBeInTheDocument();
+      expect(container.querySelector(".animate-spin")).toBeNull();
     });
   });
 });

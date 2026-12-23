@@ -129,7 +129,7 @@ export function ProfileWalletSkeleton() {
 /**
  * Combined profile route loading skeleton.
  */
-export function ProfilePageSkeleton() {
+export function ProfileSkeleton() {
   return (
     <div
       role="status"
