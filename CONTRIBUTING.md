@@ -1,4 +1,4 @@
-# Contributing to AirFlex
+# Contributing to AirFlex repo
 
 Thanks for taking the time to contribute. AirFlex is an open-source P2P airtime and data
 marketplace built on Stellar — every improvement, whether it's a bug fix, new feature, or
