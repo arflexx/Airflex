@@ -137,12 +137,12 @@ app.use(
 // raw body, and re-serialising the parsed object reorders keys and changes
 // whitespace, producing a different HMAC for a genuine request - so the
 // signature check needs the original bytes, not req.body. See routes/webhooks.
+// Body size limit: configurable via MAX_BODY_SIZE env var, defaults to 1mb.
+// File uploads (KYC documents) go through busboy as multipart and are not affected.
+const MAX_BODY_SIZE = process.env["MAX_BODY_SIZE"] ?? "1mb";
 app.use(
   express.json({
-    // Cap JSON payloads at 10kb (asserted by index.test.ts). Webhooks and API
-    // bodies are all small; file uploads (KYC documents) go through busboy as
-    // multipart and are not affected.
-    limit: "10kb",
+    limit: MAX_BODY_SIZE,
     verify: (req, _res, buf) => {
       (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
     },

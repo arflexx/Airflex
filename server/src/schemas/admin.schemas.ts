@@ -44,6 +44,20 @@ export const updateKycStatusSchema = z.object({
 export type UpdateKycStatusInput = z.infer<typeof updateKycStatusSchema>;
 
 /**
+ * Schema for PATCH /api/v1/admin/kyc/:id request body.
+ *
+ * `status` selects the KYC decision:
+ *   - "approved" → sets kyc_status to 'verified'.
+ *   - "rejected" → sets kyc_status to 'unverified'.
+ */
+export const patchKycSchema = z.object({
+  status: z.enum(["approved", "rejected"]),
+  note: z.string().trim().max(1000).optional(),
+});
+
+export type PatchKycInput = z.infer<typeof patchKycSchema>;
+
+/**
  * Query schema for GET /api/v1/admin/users cursor-based pagination (issue #616).
  */
 export const adminUsersQuerySchema = z.object({

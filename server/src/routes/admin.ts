@@ -37,9 +37,11 @@ import {
   auditLogQuerySchema,
   updateKycStatusSchema,
   adminUsersQuerySchema,
+  patchKycSchema,
   type ResolveDisputeInput,
   type ReviewFraudFlagInput,
   type UpdateKycStatusInput,
+  type PatchKycInput,
 } from "../schemas";
 import type { TradeOffer } from "../types/trade";
 import {
@@ -638,6 +640,86 @@ router.patch(
       return;
     }
     res.status(409).json({ error: `Fraud flag is already ${rows[0]!.status}` });
+  }
+);
+
+// ---------------------------------------------------------------------------
+// PATCH /api/v1/admin/kyc/:id  (admin only)
+// ---------------------------------------------------------------------------
+
+/**
+ * Reviews a user's KYC submission, setting kyc_status to 'verified' (approved)
+ * or 'unverified' (rejected), emitting a kyc_updated SSE event to the user,
+ * and recording an audit log entry.
+ *
+ * Body: { status: "approved" | "rejected", note? }
+ */
+router.patch(
+  "/kyc/:id",
+  authenticate,
+  requirePermission(AdminPermission.USERS_KYC_APPROVE),
+  validate(patchKycSchema),
+  async (req, res) => {
+    const { id } = req.params;
+    if (!id || !UUID_PATTERN.test(id)) {
+      res.status(400).json({ error: "Invalid user id" });
+      return;
+    }
+
+    const { status, note } = req.body as PatchKycInput;
+
+    const { rows: beforeRows } = await pool.query<{ kyc_status: string | null }>(
+      `SELECT kyc_status FROM users WHERE id = $1 LIMIT 1`,
+      [id]
+    );
+
+    if (!beforeRows.length) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+
+    const previousStatus = beforeRows[0]!.kyc_status ?? "unverified";
+    const kycStatus = status === "approved" ? "verified" : "unverified";
+    const auditAction = status === "approved" ? "kyc.approved" : "kyc.rejected";
+
+    const { rows } = await pool.query<{
+      id: string;
+      kyc_status: string | null;
+      updated_at: string;
+    }>(
+      `UPDATE users
+       SET kyc_status = $1, updated_at = NOW()
+       WHERE id = $2
+       RETURNING id, kyc_status, updated_at`,
+      [kycStatus, id]
+    );
+
+    const user = rows[0]!;
+
+    SseEmitter.emit([id], {
+      type: "kyc_updated",
+      userId: id,
+      kycStatus,
+      note: note ?? null,
+    });
+
+    await recordAuditLogAfterCommit({
+      ...auditActor(req),
+      action: auditAction,
+      targetType: "user",
+      targetId: id,
+      before: { kyc_status: previousStatus },
+      after: { kyc_status: user.kyc_status, note: note ?? null },
+      metadata: auditContext(req),
+    });
+
+    res.status(200).json({
+      data: {
+        id: user.id,
+        kycStatus: user.kyc_status,
+        updatedAt: user.updated_at,
+      },
+    });
   }
 );
 

@@ -85,9 +85,33 @@ describe("startup timing", () => {
 });
 
 describe("body size limit", () => {
-  it("returns 413 when JSON body exceeds 10kb", async () => {
-    const largeBody = { data: "x".repeat(10241) };
+  it("returns 413 when JSON body exceeds 1 MB (default limit)", async () => {
+    // Default MAX_BODY_SIZE is 1mb; a payload just over 1 MB must be rejected.
+    const largeBody = { data: "x".repeat(1_048_577) };
     const res = await request(app).post("/api/v1/auth/request-otp").send(largeBody);
+    expect(res.status).toBe(413);
+  });
+
+  it("accepts a body under 1 MB", async () => {
+    const smallBody = { phoneNumber: "+2348012345678" };
+    const res = await request(app).post("/api/v1/auth/request-otp").send(smallBody);
+    // Must reach the route handler — the OTP route may 422/400 for validation,
+    // but it must not be 413.
+    expect(res.status).not.toBe(413);
+  });
+
+  it("honours MAX_BODY_SIZE env var", async () => {
+    // With MAX_BODY_SIZE=100b a 200-byte body must return 413.
+    let customApp: unknown;
+    jest.isolateModules(() => {
+      process.env["MAX_BODY_SIZE"] = "100b";
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      customApp = (require("./index") as { default: unknown }).default;
+    });
+    delete process.env["MAX_BODY_SIZE"];
+    const body = { data: "x".repeat(200) };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const res = await request(customApp as any).post("/api/v1/auth/request-otp").send(body);
     expect(res.status).toBe(413);
   });
 });

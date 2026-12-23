@@ -26,8 +26,13 @@ jest.mock("../services/fraudDetection", () => ({
   },
 }));
 
+jest.mock("../services/sseEmitter", () => ({
+  SseEmitter: { emit: jest.fn() },
+}));
+
 import adminRouter from "./admin";
 import { FraudDetectionService } from "../services/fraudDetection";
+import { SseEmitter } from "../services/sseEmitter";
 
 const app = express();
 app.use(express.json());
@@ -621,6 +626,139 @@ describe("Granular permission-based access control (issue #674)", () => {
       expect(res.status).toBe(403);
       expect(res.body).toEqual({ error: "Permission denied" });
     });
+  });
+});
+
+describe("PATCH /api/v1/admin/kyc/:id (KYC review endpoint)", () => {
+  const adminId = "99999999-9999-9999-9999-999999999999";
+  const userId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const adminToken = jwt.sign(
+    { sub: adminId, role: "admin", tokenVersion: 1 },
+    JWT_SECRET,
+    { expiresIn: "1h" }
+  );
+  const mockSseEmit = SseEmitter.emit as jest.Mock;
+
+  function mockAdminAuth(): void {
+    mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
+    mockQuery.mockResolvedValueOnce({ rows: [{ admin_permissions: ["users.kyc_approve"] }] });
+  }
+
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockSseEmit.mockReset();
+  });
+
+  it("approved status sets kyc_status to verified and emits kyc_updated SSE", async () => {
+    mockAdminAuth();
+    // SELECT kyc_status (before)
+    mockQuery.mockResolvedValueOnce({ rows: [{ kyc_status: "pending" }] });
+    // UPDATE users RETURNING
+    mockQuery.mockResolvedValueOnce({
+      rows: [{ id: userId, kyc_status: "verified", updated_at: "2026-01-01T00:00:00.000Z" }],
+    });
+
+    const res = await request(app)
+      .patch(`/api/v1/admin/kyc/${userId}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "approved", note: "Documents look good" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      data: { id: userId, kycStatus: "verified", updatedAt: "2026-01-01T00:00:00.000Z" },
+    });
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining("kyc_status = $1"),
+      ["verified", userId]
+    );
+
+    expect(mockSseEmit).toHaveBeenCalledWith([userId], {
+      type: "kyc_updated",
+      userId,
+      kycStatus: "verified",
+      note: "Documents look good",
+    });
+  });
+
+  it("rejected status sets kyc_status to unverified", async () => {
+    mockAdminAuth();
+    mockQuery.mockResolvedValueOnce({ rows: [{ kyc_status: "pending" }] });
+    mockQuery.mockResolvedValueOnce({
+      rows: [{ id: userId, kyc_status: "unverified", updated_at: "2026-01-01T00:00:00.000Z" }],
+    });
+
+    const res = await request(app)
+      .patch(`/api/v1/admin/kyc/${userId}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "rejected" });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.kycStatus).toBe("unverified");
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining("kyc_status = $1"),
+      ["unverified", userId]
+    );
+
+    expect(mockSseEmit).toHaveBeenCalledWith([userId], {
+      type: "kyc_updated",
+      userId,
+      kycStatus: "unverified",
+      note: null,
+    });
+  });
+
+  it("returns 404 for an unknown user", async () => {
+    mockAdminAuth();
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+
+    const res = await request(app)
+      .patch(`/api/v1/admin/kyc/${userId}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "approved" });
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "User not found" });
+    expect(mockSseEmit).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for an invalid UUID", async () => {
+    mockAdminAuth();
+
+    const res = await request(app)
+      .patch("/api/v1/admin/kyc/not-a-uuid")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "approved" });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "Invalid user id" });
+    expect(mockSseEmit).not.toHaveBeenCalled();
+  });
+
+  it("returns 401 without an auth token", async () => {
+    const res = await request(app)
+      .patch(`/api/v1/admin/kyc/${userId}`)
+      .send({ status: "approved" });
+
+    expect(res.status).toBe(401);
+    expect(mockSseEmit).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for a non-admin user", async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ token_version: 1 }] });
+    mockQuery.mockResolvedValueOnce({ rows: [{ admin_permissions: [] }] });
+    const userToken = jwt.sign({ sub: "user-1", role: "user", tokenVersion: 1 }, JWT_SECRET, {
+      expiresIn: "1h",
+    });
+
+    const res = await request(app)
+      .patch(`/api/v1/admin/kyc/${userId}`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({ status: "approved" });
+
+    expect(res.status).toBe(403);
+    expect(mockSseEmit).not.toHaveBeenCalled();
   });
 });
 

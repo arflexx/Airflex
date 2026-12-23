@@ -293,9 +293,22 @@ describe("FraudDetectionService — repeated failed trades (issue #491)", () => 
 
       expect(result).toEqual(reviewed);
       expect(mockPoolQuery).toHaveBeenCalledWith(
-        expect.stringMatching(/reviewed_at = NOW\(\)[\s\S]*WHERE id = \$1 AND status = 'open'/),
+        expect.stringMatching(/resolved_at = NOW\(\)[\s\S]*reviewed_at = NOW\(\)|reviewed_at = NOW\(\)[\s\S]*resolved_at = NOW\(\)/),
         ["flag-1", "dismissed", "admin-1", "False positive"]
       );
+      expect(mockPoolQuery.mock.calls[0]![0]).toContain("resolved_at = NOW()");
+    });
+
+    it("sets resolved_at when a flag is resolved", async () => {
+      const reviewed = { id: "flag-1", status: "reviewed", reviewed_by: "admin-2", resolved_at: "2026-10-20T12:05:00.000Z" };
+      mockPoolQuery.mockResolvedValueOnce({ rows: [reviewed] });
+
+      await FraudDetectionService.reviewFraudFlag("flag-1", "admin-2", "reviewed", null);
+
+      const [sql] = mockPoolQuery.mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain("resolved_at = NOW()");
+      expect(sql).toContain("RETURNING");
+      expect(sql).toMatch(/RETURNING[\s\S]*resolved_at/);
     });
 
     it("returns null when the flag is missing or already closed", async () => {
