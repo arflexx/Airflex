@@ -4,7 +4,6 @@ Thanks for taking the time to contribute. AirFlex is an open-source P2P airtime 
 marketplace built on Stellar — every improvement, whether it's a bug fix, new feature, or
 documentation update, helps the community.
 
-Please read this guide before opening issues or pull requests.
 
 ---
 
