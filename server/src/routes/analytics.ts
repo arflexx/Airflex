@@ -325,53 +325,57 @@ router.get(
 );
 
 // ---------------------------------------------------------------------------
-// GET /api/v1/admin/stats  (admin only, issue #821)
+// POST /api/v1/admin/analytics/events  (admin only)
 // ---------------------------------------------------------------------------
 
 /**
- * Summary statistics for the admin dashboard:
- *   totalUsers      — all-time registered user count
- *   activeTrades    — trades currently in Active or Locked status
- *   totalVolumeNgn  — sum of amounts (NGN) across all Completed trades
- *   pendingKyc      — users with kyc_status = 'pending'
+ * Records a single platform analytics event in the analytics_events table.
  *
- * Cached alongside other analytics responses.
+ * Body: { event_type: string; user_id?: string; metadata?: object }
+ *
+ * Returns 201 on success. Returns 409 Conflict when the same
+ * (event_type, user_id, second) combination already exists, as enforced by
+ * the unique index added in migration 023_analytics_event_index.sql. This
+ * prevents duplicate events (retries, double-submits) from skewing metrics.
+ *
+ * Postgres unique-violation SQLSTATE: 23505.
  */
-router.get(
-  "/stats",
+router.post(
+  "/analytics/events",
   authenticate,
   authorize("admin"),
-  async (_req, res) => {
-    const data = await cache.remember(
-      "analytics:stats",
-      ANALYTICS_CACHE_TTL_SECONDS,
-      async () => {
-        const { rows } = await pool.query<{
-          totalUsers: string;
-          activeTrades: string;
-          totalVolumeNgn: string | null;
-          pendingKyc: string;
-        }>(
-          `SELECT
-             (SELECT COUNT(*) FROM users)                                             AS "totalUsers",
-             (SELECT COUNT(*) FROM trade_offers
-               WHERE status IN ('Active', 'Locked'))                                 AS "activeTrades",
-             (SELECT COALESCE(SUM(amount), 0) FROM trade_offers
-               WHERE status = 'Completed')                                           AS "totalVolumeNgn",
-             (SELECT COUNT(*) FROM users WHERE kyc_status = 'pending')               AS "pendingKyc"`
-        );
+  async (req, res) => {
+    const { event_type, user_id = null, metadata = {} } = req.body as {
+      event_type?: unknown;
+      user_id?: unknown;
+      metadata?: unknown;
+    };
 
-        const row = rows[0]!;
-        return {
-          totalUsers:     Number(row.totalUsers),
-          activeTrades:   Number(row.activeTrades),
-          totalVolumeNgn: Math.round((Number(row.totalVolumeNgn ?? 0) + Number.EPSILON) * 100) / 100,
-          pendingKyc:     Number(row.pendingKyc),
-        };
+    if (typeof event_type !== "string" || !event_type.trim()) {
+      res.status(400).json({ error: "event_type is required and must be a non-empty string" });
+      return;
+    }
+
+    try {
+      const { rows } = await pool.query<{ id: string; created_at: string }>(
+        `INSERT INTO analytics_events (event_type, user_id, metadata)
+         VALUES ($1, $2, $3)
+         RETURNING id, created_at`,
+        [event_type.trim(), user_id ?? null, JSON.stringify(metadata ?? {})]
+      );
+
+      res.status(201).json({ data: rows[0] });
+    } catch (err: unknown) {
+      // Postgres unique-violation
+      if (
+        err instanceof Error &&
+        (err as Error & { code?: string }).code === "23505"
+      ) {
+        res.status(409).json({ error: "Duplicate analytics event" });
+        return;
       }
-    );
-
-    res.status(200).json(data);
+      throw err;
+    }
   }
 );
 
