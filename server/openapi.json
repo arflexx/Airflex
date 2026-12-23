@@ -4100,11 +4100,133 @@
     },
     "/api/v1/rates": {
       "get": {
-        "summary": "GET /api/v1/rates",
-        "description": "Registered Express route. Add route-specific request and response schemas when expanding this API documentation.",
+        "tags": ["Rates"],
+        "summary": "Get NGN → USDC exchange rate",
+        "description": "Returns the current NGN-to-USDC conversion rate served from the Redis cache (`rates:NGN:USDC`). The pre-warm cron job keeps this cache hot so the response is almost always a cache hit.\n\nResponse headers describe freshness:\n- `X-Cache: HIT` — served from a fresh Redis entry.\n- `X-Cache: MISS` — cache was empty; rate was fetched live from the upstream provider and stored.\n- `X-Cache: STALE` — upstream provider is unreachable; the last-known rate is returned with `max-age=0` and a `Warning: 110` header.\n\nWhen the rate is completely unavailable (no cached entry and upstream down) the endpoint returns `503`.",
+        "operationId": "getRates",
         "responses": {
-          "default": {
-            "description": "The response status and shape are defined by the route handler."
+          "200": {
+            "description": "Exchange rate returned successfully.",
+            "headers": {
+              "X-Cache": {
+                "description": "Cache status of the returned rate.",
+                "schema": {
+                  "type": "string",
+                  "enum": ["HIT", "MISS", "STALE"]
+                },
+                "example": "HIT"
+              },
+              "Cache-Control": {
+                "description": "HTTP caching directives. Fresh responses carry `max-age` equal to the remaining TTL. Stale responses carry `max-age=0, stale-while-revalidate, stale-if-error`.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "public, max-age=55, stale-while-revalidate=60"
+              },
+              "Last-Modified": {
+                "description": "UTC timestamp of when the rate was last fetched from the upstream provider.",
+                "schema": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "example": "Sun, 20 Dec 2026 10:00:00 GMT"
+              },
+              "Warning": {
+                "description": "Present only when `X-Cache: STALE`. Value is `110 - \"Response is Stale\"`.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "110 - \"Response is Stale\""
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["rate", "base", "target", "data"],
+                  "properties": {
+                    "rate": {
+                      "type": "number",
+                      "format": "float",
+                      "description": "Number of USDC per 1 NGN.",
+                      "example": 0.00063
+                    },
+                    "base": {
+                      "type": "string",
+                      "description": "Base currency of the pair.",
+                      "example": "NGN"
+                    },
+                    "target": {
+                      "type": "string",
+                      "description": "Quote currency of the pair.",
+                      "example": "USDC"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["rate", "base", "target"],
+                      "description": "Convenience mirror of the top-level fields for SDK compatibility.",
+                      "properties": {
+                        "rate": {
+                          "type": "number",
+                          "format": "float",
+                          "example": 0.00063
+                        },
+                        "base": {
+                          "type": "string",
+                          "example": "NGN"
+                        },
+                        "target": {
+                          "type": "string",
+                          "example": "USDC"
+                        }
+                      }
+                    }
+                  }
+                },
+                "examples": {
+                  "cacheHit": {
+                    "summary": "Fresh cache hit",
+                    "value": {
+                      "rate": 0.00063,
+                      "base": "NGN",
+                      "target": "USDC",
+                      "data": {
+                        "rate": 0.00063,
+                        "base": "NGN",
+                        "target": "USDC"
+                      }
+                    }
+                  },
+                  "stale": {
+                    "summary": "Stale rate (upstream unreachable)",
+                    "value": {
+                      "rate": 0.00061,
+                      "base": "NGN",
+                      "target": "USDC",
+                      "data": {
+                        "rate": 0.00061,
+                        "base": "NGN",
+                        "target": "USDC"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Exchange rate temporarily unavailable — upstream provider is unreachable and no cached entry exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "Exchange rate temporarily unavailable",
+                  "code": "RATE_UNAVAILABLE"
+                }
+              }
+            }
           }
         }
       }
@@ -4307,6 +4429,10 @@
     {
       "name": "Admin",
       "description": "Platform administration and monitoring"
+    },
+    {
+      "name": "Rates",
+      "description": "NGN to USDC exchange rate, served from Redis cache"
     }
   ]
 }
