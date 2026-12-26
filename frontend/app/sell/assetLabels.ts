@@ -24,6 +24,11 @@ const NETWORK_NAMES: Record<string, string> = {
   "9MOBILE": "9mobile",
 };
 
+/** Asset codes that have a fixed display label rather than a per-network one. */
+const STATIC_ASSET_LABELS: Record<string, string> = {
+  XLM: "Stellar Lumens (XLM)",
+};
+
 /** A translator for the `Sell` namespace, as returned by `useTranslations("Sell")`. */
 export type SellTranslator = (key: string, values?: Record<string, string | number>) => string;
 
@@ -32,6 +37,7 @@ export type SellTranslator = (key: string, values?: Record<string, string | numb
  * Unknown asset types are shown as-is.
  */
 export function assetLabel(t: SellTranslator, assetType: string): string {
+  if (STATIC_ASSET_LABELS[assetType]) return STATIC_ASSET_LABELS[assetType]!;
   const match = /^(.+)_(AIRTIME|DATA)$/.exec(assetType);
   const network = match ? NETWORK_NAMES[match[1]!] : undefined;
   if (!match || !network) return assetType;
